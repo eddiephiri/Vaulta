@@ -108,8 +108,13 @@ serve(async (req: Request) => {
 
     // 4. Handle Password Reset if driver already has an app login.
     if (driver.user_id) {
+      // Also re-point the login email at this phone: if the phone was edited
+      // after provisioning, the old synthetic email would never match sign-in.
       const { error: updateErr } = await supabaseAdmin.auth.admin.updateUserById(driver.user_id, {
+        email: phoneToDriverEmail(normalized),
+        email_confirm: true,
         password: tempPassword,
+        ban_duration: 'none',
         user_metadata: {
           phone: normalized,
           must_change_password: true,

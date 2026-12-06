@@ -31,7 +31,14 @@ export function DriverLogin() {
         }
 
         setLoading(true);
-        const { error: authErr } = await signIn(email, password);
+        let { error: authErr } = await signIn(email, password);
+        // Passwords pasted from WhatsApp/SMS/notes on a phone often carry an
+        // invisible space or line break. Temporary passwords never contain
+        // whitespace, so retry once without it.
+        const cleaned = password.replace(/[^!-~]/g, ''); // keep printable ASCII only
+        if (authErr && cleaned !== password && cleaned) {
+            ({ error: authErr } = await signIn(email, cleaned));
+        }
         setLoading(false);
         if (authErr) {
             // Only a credentials mismatch gets the generic message; anything else

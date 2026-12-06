@@ -20,6 +20,7 @@ export function DriverChangePassword({ onDone }: Props) {
         setError(null);
 
         if (password.length < 8) { setError('Use at least 8 characters.'); return; }
+        if (/\s/.test(password)) { setError("Don't use spaces in your password."); return; }
         if (password !== confirm) { setError('The passwords do not match.'); return; }
 
         setLoading(true);
