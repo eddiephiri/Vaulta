@@ -191,33 +191,21 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         setIsSwitching(true);
 
         try {
-            // 1. Create the workspace record
-            const { data: wsData, error: wsError } = await supabase
-                .from('workspaces')
-                .insert({ name, description })
-                .select()
-                .single();
+            // Workspace + owner membership in one server-side step (RLS doesn't
+            // let clients insert either row directly).
+            const { data: newId, error: wsError } = await supabase.rpc('create_workspace', {
+                p_name: name,
+                p_description: description ?? null,
+            });
 
             if (wsError) throw wsError;
 
-            // 2. Link user as owner
-            const { error: linkError } = await supabase
-                .from('workspace_users')
-                .insert({
-                    workspace_id: wsData.id,
-                    user_id: user.id,
-                    role: 'owner',
-                    last_active_workspace: true
-                });
-
-            if (linkError) throw linkError;
-
-            // 3. Update JWT and local state
+            // Update JWT and local state
             await supabase.auth.refreshSession();
             await refreshWorkspaces();
-            setActiveWorkspaceId(wsData.id);
-            
-            return wsData.id as string;
+            setActiveWorkspaceId(newId as string);
+
+            return newId as string;
         } catch (error) {
             console.error("Failed to create workspace:", error);
             return null;
