@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
     TrendingUp, Receipt, Wallet, AlertCircle, ChevronLeft, ChevronRight,
-    CheckCircle2, CalendarClock, ShieldAlert, ArrowLeftRight, FileWarning, Bus, Car,
+    CheckCircle2, CalendarClock, ShieldAlert, ArrowLeftRight, FileWarning, Bus, Car, Wrench,
 } from 'lucide-react';
 import { PageHeader } from '../components/PageHeader';
 import { StatCard } from '../components/StatCard';
@@ -18,6 +18,7 @@ import { useWorkspace } from '../contexts/WorkspaceContext';
 import { supabase } from '../lib/supabase';
 import { todayLocal } from '../lib/dates';
 import { vehicleOwed, getCurrentCycleCashings, isCollected } from '../lib/cashingMetrics';
+import { vehicleSetupGaps } from '../lib/vehicleSetup';
 import type { ExpectedCashing, Vehicle } from '../types';
 
 // ─── helpers ────────────────────────────────────────────────────────────────
@@ -110,6 +111,7 @@ export function Dashboard() {
                 vehicle: v,
                 schedule,
                 driverName: driver?.name ?? null,
+                gaps: vehicleSetupGaps(v, schedule, driver),
                 collected,
                 costs,
                 net: collected - costs,
@@ -155,6 +157,13 @@ export function Dashboard() {
                 to: '/transport/cashing-schedules',
             });
         });
+
+        // Half-set-up vehicles silently show nothing owed; flag them.
+        vehicleRows.forEach(r => r.gaps.forEach(g => items.push({
+            key: `setup-${g.kind}-${r.vehicle.id}`, icon: Wrench, color: '#f59e0b',
+            text: `${r.vehicle.plate}: ${g.text}`,
+            to: '/transport/vehicles',
+        })));
 
         // Overdue weeks on flexible (no-target) schedules don't show up as money owed.
         const owedVehicleIds = new Set(vehicleRows.filter(r => r.owed.amount > 0).map(r => r.vehicle.id));

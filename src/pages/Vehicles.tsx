@@ -1,14 +1,23 @@
 import { useState } from 'react';
-import { Plus, Car, Pencil, Gauge, ArrowDownUp } from 'lucide-react';
+import { Plus, Car, Pencil, Gauge, ArrowDownUp, UserRound, Building2, AlertTriangle, ArrowLeftRight } from 'lucide-react';
 import { PageHeader } from '../components/PageHeader';
 import { useVehicles } from '../hooks/useVehicles';
 import { useOdometerReadings } from '../hooks/useOdometerReadings';
 import { AddVehicleModal } from '../components/AddVehicleModal';
+import { SetupVehicleWizard } from '../components/SetupVehicleWizard';
+import { ReplaceDriverModal } from '../components/ReplaceDriverModal';
+import { ProvisionDriverModal } from '../components/ProvisionDriverModal';
+import { useDrivers } from '../hooks/useDrivers';
+import { useCashingSchedules } from '../hooks/useCashingSchedules';
+import { useExpectedCashings } from '../hooks/useExpectedCashings';
+import { vehicleOwed } from '../lib/cashingMetrics';
+import { vehicleSetupGaps, SOURCE_LABEL } from '../lib/vehicleSetup';
+import type { SetupGap } from '../lib/vehicleSetup';
 import { SearchInput } from '../components/SearchInput';
 import { Pagination } from '../components/Pagination';
 import { usePagination } from '../hooks/usePagination';
 import { useWorkspace } from '../contexts/WorkspaceContext';
-import type { Vehicle } from '../types';
+import type { Driver, Vehicle } from '../types';
 
 const statusColors: Record<string, { bg: string; text: string }> = {
     active: { bg: '#22c55e20', text: '#22c55e' },
@@ -243,6 +252,26 @@ export function Vehicles() {
     const [activeTab, setActiveTab] = useState<VehiclesTab>('fleet');
     const { canEditApp } = useWorkspace();
     const { vehicles, loading, error, refetch } = useVehicles();
+    const { drivers, refetch: refetchDrivers } = useDrivers();
+    const { schedules, refetch: refetchSchedules } = useCashingSchedules();
+    const { cashings, refetch: refetchCashings } = useExpectedCashings();
+    const [setupFor, setSetupFor] = useState<{ vehicle: Vehicle | null } | null>(null);
+    const [replacing, setReplacing] = useState<Vehicle | null>(null);
+    const [provisioning, setProvisioning] = useState<Driver | null>(null);
+    const canEdit = canEditApp('transport');
+
+    const refreshAll = () => { refetch(); refetchDrivers(); refetchSchedules(); refetchCashings(); };
+    const scheduleOf = (v: Vehicle) => schedules.find(s => s.vehicle_id === v.id);
+    const driverOf = (v: Vehicle) => drivers.find(d => d.vehicle_id === v.id);
+
+    const fixGap = (v: Vehicle, gap: SetupGap) => {
+        if (gap.kind === 'no_schedule') setSetupFor({ vehicle: v });
+        else if (gap.kind === 'no_driver') setReplacing(v);
+        else { const d = driverOf(v); if (d) setProvisioning(d); }
+    };
+    const gapAction: Record<SetupGap['kind'], string> = {
+        no_schedule: 'Finish setup', no_driver: 'Assign driver', no_app_access: 'Give app access',
+    };
 
     const filteredVehicles = vehicles.filter((v) => {
         if (!searchQuery) return true;
@@ -271,17 +300,27 @@ export function Vehicles() {
             <PageHeader
                 title="Vehicles"
                 subtitle="Manage your fleet of up to 5 vehicles"
-                action={canEditApp('transport') && (
-                    <button
-                        className="flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors"
-                        style={{ background: 'var(--ff-accent)', color: 'white' }}
-                        onMouseEnter={e => (e.currentTarget.style.background = 'var(--ff-accent-hover)')}
-                        onMouseLeave={e => (e.currentTarget.style.background = 'var(--ff-accent)')}
-                        onClick={openAdd}
-                    >
-                        <Plus size={16} />
-                        Add Vehicle
-                    </button>
+                action={canEdit && (
+                    <div className="flex items-center gap-2">
+                        <button
+                            className="px-3 py-2 rounded-lg text-sm font-medium"
+                            style={{ border: '1px solid var(--ff-border)', color: 'var(--ff-text-muted)' }}
+                            onClick={openAdd}
+                            title="Add just the vehicle record, without driver or cashing"
+                        >
+                            Vehicle only
+                        </button>
+                        <button
+                            className="flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors"
+                            style={{ background: 'var(--ff-accent)', color: 'white' }}
+                            onMouseEnter={e => (e.currentTarget.style.background = 'var(--ff-accent-hover)')}
+                            onMouseLeave={e => (e.currentTarget.style.background = 'var(--ff-accent)')}
+                            onClick={() => setSetupFor({ vehicle: null })}
+                        >
+                            <Plus size={16} />
+                            Set up vehicle
+                        </button>
+                    </div>
                 )}
             />
 
@@ -344,13 +383,17 @@ export function Vehicles() {
                                 >
                                     <Car size={40} style={{ color: 'var(--ff-border)' }} className="mb-3" />
                                     <p className="text-sm" style={{ color: 'var(--ff-text-muted)' }}>
-                                        No vehicles yet. Click "Add Vehicle" to get started.
+                                        No vehicles yet. Click "Set up vehicle" to add one with its driver and cashing.
                                     </p>
                                 </div>
                             ) : (
                                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                                     {paginatedItems.map(v => {
                                         const sc = statusColors[v.status] ?? statusColors.inactive;
+                                        const schedule = scheduleOf(v);
+                                        const driver = driverOf(v);
+                                        const gaps = vehicleSetupGaps(v, schedule, driver);
+                                        const isManagerRun = schedule?.income_source === 'public_transport';
                                         return (
                                             <div
                                                 key={v.id}
@@ -396,6 +439,49 @@ export function Vehicles() {
                                                         <p className="text-sm font-medium" style={{ color: 'var(--ff-text-primary)' }}>{v.odometer_km.toLocaleString()} km</p>
                                                     </div>
                                                 </div>
+
+                                                {/* Who runs it */}
+                                                {(schedule || driver) && (
+                                                    <div className="flex items-center justify-between gap-2 mt-3 pt-3" style={{ borderTop: '1px solid var(--ff-border)' }}>
+                                                        <p className="text-sm flex items-center gap-2 min-w-0" style={{ color: 'var(--ff-text-primary)' }}>
+                                                            {isManagerRun ? <Building2 size={14} style={{ color: 'var(--ff-text-muted)' }} /> : <UserRound size={14} style={{ color: 'var(--ff-text-muted)' }} />}
+                                                            <span className="truncate">
+                                                                {driver ? driver.name : isManagerRun ? 'Run by manager' : 'No driver'}
+                                                                {schedule && <span style={{ color: 'var(--ff-text-muted)' }}> · {SOURCE_LABEL[schedule.income_source]}</span>}
+                                                            </span>
+                                                        </p>
+                                                        {canEdit && v.status === 'active' && !isManagerRun && driver && (
+                                                            <button
+                                                                onClick={() => setReplacing(v)}
+                                                                className="flex items-center gap-1 text-xs shrink-0"
+                                                                style={{ color: 'var(--ff-accent)' }}
+                                                            >
+                                                                <ArrowLeftRight size={12} /> Replace driver
+                                                            </button>
+                                                        )}
+                                                    </div>
+                                                )}
+
+                                                {/* Setup gaps */}
+                                                {gaps.length > 0 && (
+                                                    <div className="mt-3 space-y-2">
+                                                        {gaps.map(g => (
+                                                            <div key={g.kind} className="flex items-center justify-between gap-2 p-2 rounded-lg text-xs"
+                                                                style={{ background: '#f59e0b15', border: '1px solid #f59e0b40' }}>
+                                                                <span className="flex items-center gap-1.5" style={{ color: '#f59e0b' }}>
+                                                                    <AlertTriangle size={12} className="shrink-0" /> {g.text}
+                                                                </span>
+                                                                {canEdit && (
+                                                                    <button onClick={() => fixGap(v, g)}
+                                                                        className="shrink-0 px-2 py-1 rounded-md font-semibold"
+                                                                        style={{ background: 'var(--ff-accent)', color: 'white' }}>
+                                                                        {gapAction[g.kind]}
+                                                                    </button>
+                                                                )}
+                                                            </div>
+                                                        ))}
+                                                    </div>
+                                                )}
                                             </div>
                                         );
                                     })}
@@ -422,6 +508,32 @@ export function Vehicles() {
                 onClose={handleClose}
                 onSuccess={refetch}
                 initialData={editing ?? undefined}
+            />
+
+            <SetupVehicleWizard
+                open={!!setupFor}
+                onClose={() => setSetupFor(null)}
+                onSaved={refreshAll}
+                existingVehicle={setupFor?.vehicle}
+                drivers={drivers}
+            />
+
+            <ReplaceDriverModal
+                open={!!replacing}
+                onClose={() => setReplacing(null)}
+                onSaved={refreshAll}
+                vehicle={replacing}
+                drivers={drivers}
+                schedule={replacing ? scheduleOf(replacing) : undefined}
+                owedAmount={replacing ? vehicleOwed(cashings.filter(c => c.vehicle_id === replacing.id)).amount : 0}
+                onGiveAccess={d => setProvisioning(d)}
+            />
+
+            <ProvisionDriverModal
+                open={!!provisioning}
+                onClose={() => setProvisioning(null)}
+                onSuccess={refreshAll}
+                driver={provisioning}
             />
         </div>
     );

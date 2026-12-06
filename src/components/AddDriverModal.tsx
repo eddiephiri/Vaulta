@@ -2,6 +2,8 @@ import { useState, useEffect } from 'react';
 import { X } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { useWorkspace } from '../contexts/WorkspaceContext';
+import { useCashingSchedules } from '../hooks/useCashingSchedules';
+import { paidBySalaryWeek } from '../lib/vehicleSetup';
 import type { Vehicle, Driver } from '../types';
 
 interface Props {
@@ -28,6 +30,7 @@ export function AddDriverModal({ open, onClose, onSuccess, vehicles, drivers, in
     const isEdit = !!initialData;
     const { activeWorkspaceId } = useWorkspace();
 
+    const { schedules } = useCashingSchedules();
     const [form, setForm] = useState(INITIAL);
     const [saving, setSaving] = useState(false);
     const [error, setError] = useState<string | null>(null);
@@ -58,6 +61,10 @@ export function AddDriverModal({ open, onClose, onSuccess, vehicles, drivers, in
     }, [onClose]);
 
     if (!open) return null;
+
+    // Yango/rental drivers are paid by keeping the salary week's takings.
+    const vehicleSchedule = schedules.find(s => s.vehicle_id === form.vehicle_id);
+    const salaryWeekPay = !!form.vehicle_id && paidBySalaryWeek(vehicleSchedule?.income_source);
 
     const set = (k: keyof typeof INITIAL, v: string | boolean) =>
         setForm(f => ({ ...f, [k]: v }));
@@ -90,7 +97,7 @@ export function AddDriverModal({ open, onClose, onSuccess, vehicles, drivers, in
             phone: form.phone.trim() || null,
             license_number: form.license_number.trim() || null,
             vehicle_id: form.vehicle_id || null,
-            salary_zmw: parseFloat(form.salary_zmw) || 0,
+            salary_zmw: salaryWeekPay ? 0 : parseFloat(form.salary_zmw) || 0,
             hire_date: form.hire_date || null,
             notes: form.notes.trim() || null,
             active: form.active,
@@ -203,18 +210,29 @@ export function AddDriverModal({ open, onClose, onSuccess, vehicles, drivers, in
                         </p>
                     </div>
 
-                    <div>
-                        <label style={labelStyle}>Monthly Salary (ZMW)</label>
-                        <input
-                            type="number"
-                            min="0"
-                            step="0.01"
-                            style={inputStyle}
-                            value={form.salary_zmw}
-                            onChange={e => set('salary_zmw', e.target.value)}
-                            placeholder="0.00"
-                        />
-                    </div>
+                    {salaryWeekPay ? (
+                        <div className="p-3 rounded-lg text-xs" style={{ background: 'var(--ff-bg)', border: '1px solid var(--ff-border)', color: 'var(--ff-text-muted)' }}>
+                            <span className="block font-semibold mb-0.5" style={{ color: 'var(--ff-text-primary)' }}>Pay: keeps the salary week's takings</span>
+                            This vehicle's driver is paid by keeping week {vehicleSchedule!.salary_week} of each
+                            {' '}{vehicleSchedule!.cycle_weeks}-week cycle, so there's no monthly salary to enter.
+                        </div>
+                    ) : (
+                        <div>
+                            <label style={labelStyle}>Monthly Salary (ZMW)</label>
+                            <input
+                                type="number"
+                                min="0"
+                                step="0.01"
+                                style={inputStyle}
+                                value={form.salary_zmw}
+                                onChange={e => set('salary_zmw', e.target.value)}
+                                placeholder="0.00"
+                            />
+                            <p className="text-xs mt-1" style={{ color: 'var(--ff-text-muted)' }}>
+                                For drivers you pay yourself. Used to pre-fill salary expenses.
+                            </p>
+                        </div>
+                    )}
 
                     <div>
                         <label style={labelStyle}>Hire Date</label>

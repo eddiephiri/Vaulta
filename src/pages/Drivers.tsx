@@ -14,6 +14,8 @@ import { SearchInput } from '../components/SearchInput';
 import { Pagination } from '../components/Pagination';
 import { usePagination } from '../hooks/usePagination';
 import { useWorkspace } from '../contexts/WorkspaceContext';
+import { useCashingSchedules } from '../hooks/useCashingSchedules';
+import { paidBySalaryWeek } from '../lib/vehicleSetup';
 import type { Driver } from '../types';
 
 export function Drivers() {
@@ -37,6 +39,7 @@ export function Drivers() {
         totalPartialCashings,
     } = useDriverArrears();
     const { vehicles } = useVehicles();
+    const { schedules } = useCashingSchedules();
     const { flagged, refetch: refetchFlags } = useDriverReviewFlags();
 
     const loading = driversLoading || advancesLoading || arrearsLoading;
@@ -242,7 +245,12 @@ export function Drivers() {
 
                                         <div className="flex items-center gap-2 text-xs" style={{ color: 'var(--ff-text-muted)' }}>
                                             <Banknote size={12} />
-                                            Salary: <span style={{ color: 'var(--ff-green)' }}>{fmt(driver.salary_zmw)}/mo</span>
+                                            {(() => {
+                                                const sch = schedules.find(s => s.vehicle_id === driver.vehicle_id);
+                                                return driver.vehicle_id && paidBySalaryWeek(sch?.income_source)
+                                                    ? <>Pay: keeps week {sch!.salary_week} takings</>
+                                                    : <>Salary: <span style={{ color: 'var(--ff-green)' }}>{fmt(driver.salary_zmw)}/mo</span></>;
+                                            })()}
                                         </div>
 
                                         {(() => {
