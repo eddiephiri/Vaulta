@@ -1,16 +1,20 @@
+import { todayLocal } from '../../lib/dates';
 import { useState, useEffect, useMemo, useRef } from 'react';
-import { CalendarClock, Banknote, CheckCircle2, Clock, AlertTriangle, Calendar, CornerDownRight, MessageSquare, Phone, X } from 'lucide-react';
+import { CalendarClock, Banknote, CheckCircle2, Clock, AlertTriangle, Calendar, CornerDownRight, MessageSquare, Phone, X, FileEdit } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { useDriver } from '../../contexts/DriverContext';
 import { useDriverCashings } from '../../hooks/useDriverCashings';
 import { EnableNotificationsButton } from '../../components/EnableNotificationsButton';
 import { OdometerReminderCard } from '../../components/OdometerReminderCard';
+import { ReportMispostModal } from '../../components/ReportMispostModal';
+import { FeatureTooltip } from '../../components/FeatureTooltip';
 import type { CashingStatus, ExpectedCashing } from '../../types';
 
 const STATUS_META: Record<CashingStatus, { label: string; color: string }> = {
     recorded: { label: 'On time', color: '#22c55e' },
     late_driver: { label: 'Late', color: '#ef4444' },
     late_admin: { label: 'Recorded (Office Delay)', color: '#94a3b8' }, // office delay — not the driver's fault
+    partial: { label: 'Partial', color: '#f59e0b' },
     pending: { label: 'Upcoming', color: 'var(--ff-text-muted)' },
     deferred_to_salary: { label: 'Deferred', color: '#a855f7' },
 };
@@ -22,7 +26,7 @@ export function DriverHome() {
     const { driver, loading: driverLoading, error: driverError } = useDriver();
     const { cashings, schedule, loading, error, refetch } = useDriverCashings(driver?.vehicle_id);
 
-    const today = new Date().toISOString().slice(0, 10);
+    const today = todayLocal();
 
     // Swap Request states
     const [swappingWeek, setSwappingWeek] = useState<ExpectedCashing | null>(null);
@@ -39,6 +43,10 @@ export function DriverHome() {
     const [submittingCashing, setSubmittingCashing] = useState(false);
     const [cashingError, setCashingError] = useState<string | null>(null);
 
+    // Mispost & Correction states
+    const [mispostingCashing, setMispostingCashing] = useState<ExpectedCashing | null>(null);
+    const [pendingCorrections, setPendingCorrections] = useState<any[]>([]);
+
     const fetchPendingRequests = async () => {
         if (!driver) return;
         const { data } = await supabase
@@ -49,9 +57,20 @@ export function DriverHome() {
         setPendingRequests(data ?? []);
     };
 
+    const fetchPendingCorrections = async () => {
+        if (!driver) return;
+        const { data } = await supabase
+            .from('driver_cashing_corrections')
+            .select('*')
+            .eq('driver_id', driver.id)
+            .eq('status', 'pending');
+        setPendingCorrections(data ?? []);
+    };
+
     useEffect(() => {
         if (driver) {
             fetchPendingRequests();
+            fetchPendingCorrections();
         }
     }, [driver]);
 
@@ -189,6 +208,13 @@ export function DriverHome() {
         () => cashings.filter(c => c.expected_date <= today).slice(-6).reverse(),
         [cashings, today]
     );
+
+    const totalDriverShortfall = useMemo(() => {
+        return cashings.reduce((sum, c) => {
+            if (c.status === 'partial') return sum + Number(c.shortfall_zmw || 0);
+            return sum;
+        }, 0);
+    }, [cashings]);
 
     if (driverLoading) {
         return <p className="text-sm py-10 text-center" style={{ color: 'var(--ff-text-muted)' }}>Loading…</p>;
@@ -404,7 +430,51 @@ export function DriverHome() {
                                 })}
                             </div>
                         )}
+
+                        {/* Pending correction requests list */}
+                        {pendingCorrections.length > 0 && (
+                            <div className="mt-3 p-3 rounded-xl border" style={{ borderColor: '#f59e0b40', background: '#f59e0b10' }}>
+                                <p className="text-[10px] font-bold uppercase tracking-wider mb-1 text-amber-600 dark:text-amber-400">
+                                    Pending Mispost Correction ({pendingCorrections.length})
+                                </p>
+                                {pendingCorrections.map(corr => {
+                                    const targetCashing = cashings.find(c => c.id === corr.expected_cashing_id);
+                                    return (
+                                        <div key={corr.id} className="text-xs flex items-center justify-between text-slate-700 dark:text-slate-300 py-1">
+                                            <div>
+                                                <span>Week {targetCashing?.week_number ?? '—'}: Correcting to <strong>ZMW {Number(corr.proposed_amount_zmw).toFixed(2)}</strong></span>
+                                                <p className="text-[11px] font-mono text-slate-500">TID: {corr.proposed_reference}</p>
+                                            </div>
+                                            <button
+                                                onClick={() => targetCashing && setMispostingCashing(targetCashing)}
+                                                className="text-[11px] px-2 py-0.5 rounded font-medium border border-amber-300 dark:border-amber-800 text-amber-700 dark:text-amber-300 hover:bg-amber-100/50 cursor-pointer"
+                                            >
+                                                View
+                                            </button>
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                        )}
                     </div>
+
+                    {/* Cumulative Shortfall Banner */}
+                    {totalDriverShortfall > 0 && (
+                        <div className="rounded-2xl p-4 border flex items-center justify-between"
+                            style={{ background: '#f59e0b12', borderColor: '#f59e0b40' }}>
+                            <div>
+                                <span className="text-[10px] font-bold uppercase tracking-wider text-amber-600 dark:text-amber-400">
+                                    Running Debt Balance
+                                </span>
+                                <p className="text-sm font-extrabold text-amber-600 dark:text-amber-400 mt-0.5">
+                                    Cumulative Shortfall: ZMW {totalDriverShortfall.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                </p>
+                                <p className="text-[11px] mt-0.5" style={{ color: 'var(--ff-text-muted)' }}>
+                                    Outstanding balance from under-target cashings. Please remit your shortfall.
+                                </p>
+                            </div>
+                        </div>
+                    )}
 
                     {/* Dynamic Urgency / Next Cashing Card */}
                     {(() => {
@@ -423,7 +493,13 @@ export function DriverHome() {
                         let urgencyText = `Due in ${diffDays} days (${fmtDate(current.expected_date)})`;
                         let statusIcon = <CalendarClock size={24} style={{ color: 'var(--ff-accent)' }} />;
 
-                        if (current.status !== 'pending') {
+                        if (current.status === 'partial') {
+                            urgencyColor = '#f59e0b';
+                            urgencyBg = '#f59e0b12';
+                            urgencyTitle = '⚡ Partial Payment Recorded';
+                            urgencyText = `Shortfall: ZMW ${Number(current.shortfall_zmw ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} remaining (${fmtDate(current.expected_date)})`;
+                            statusIcon = <Clock size={24} style={{ color: '#f59e0b' }} />;
+                        } else if (current.status !== 'pending') {
                             urgencyColor = '#22c55e';
                             urgencyBg = '#22c55e10';
                             urgencyTitle = 'Cashing Completed';
@@ -468,16 +544,29 @@ export function DriverHome() {
                                     <p className="text-xs mt-1" style={{ color: 'var(--ff-text-muted)' }}>
                                         {urgencyText}
                                     </p>
+                                    {current.target_amount_zmw != null && current.target_amount_zmw > 0 && !current.is_salary_week && (
+                                        <div className="flex items-center gap-2 mt-2 px-2.5 py-1 rounded-lg bg-white/60 dark:bg-slate-900/60 border border-black/5 dark:border-white/5 w-fit">
+                                            <span className="text-[11px] font-medium" style={{ color: 'var(--ff-text-muted)' }}>Contracted Target:</span>
+                                            <span className="text-xs font-bold" style={{ color: 'var(--ff-text-primary)' }}>
+                                                ZMW {Number(current.target_amount_zmw).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                            </span>
+                                        </div>
+                                    )}
                                     {current.notes && (
                                         <p className="text-xs italic mt-2 p-2 rounded bg-white/40 dark:bg-slate-900/40 border border-black/5 dark:border-white/5 truncate" style={{ color: 'var(--ff-text-muted)' }}>
                                             "{current.notes}"
                                         </p>
                                     )}
-                                    {current.status === 'pending' && (
+                                    {(current.status === 'pending' || current.status === 'partial') && (
                                         <button
                                             onClick={() => {
                                                 setLoggingCashing(current);
-                                                setCashingAmount('');
+                                                const defaultAmt = current.status === 'partial' && current.shortfall_zmw
+                                                    ? String(current.shortfall_zmw)
+                                                    : current.target_amount_zmw
+                                                    ? String(current.target_amount_zmw)
+                                                    : '';
+                                                setCashingAmount(defaultAmt);
                                                 setTxnId('');
                                                 setCashingError(null);
                                             }}
@@ -489,8 +578,26 @@ export function DriverHome() {
                                             }}
                                         >
                                             <Banknote size={14} />
-                                            Log This Cashing
+                                            {current.status === 'partial' ? 'Log Shortfall Top-up' : 'Log This Cashing'}
                                         </button>
+                                    )}
+                                    {current.status !== 'pending' && current.transaction_id && (
+                                        <FeatureTooltip featureId="cashing_mispost_correction" placement="top" className="mt-3">
+                                            <button
+                                                onClick={() => setMispostingCashing(current)}
+                                                className="flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold transition-colors cursor-pointer border"
+                                                style={{
+                                                    background: 'var(--ff-surface)',
+                                                    color: 'var(--ff-text-primary)',
+                                                    borderColor: 'var(--ff-border)',
+                                                }}
+                                            >
+                                                <FileEdit size={13} style={{ color: 'var(--ff-accent)' }} />
+                                                {pendingCorrections.some(pc => pc.expected_cashing_id === current.id)
+                                                    ? 'Correction Request Pending'
+                                                    : 'Report Mispost / Edit'}
+                                            </button>
+                                        </FeatureTooltip>
                                     )}
                                 </div>
                             </div>
@@ -575,13 +682,36 @@ export function DriverHome() {
                                             </p>
                                             <p className="text-[11px]" style={{ color: 'var(--ff-text-muted)' }}>
                                                 Week {c.week_number} • {c.is_salary_week ? 'Salary Payout' : 'Regular Cashing'}
+                                                {c.status === 'partial' && c.shortfall_zmw != null && (
+                                                    <span className="font-semibold ml-1.5" style={{ color: '#f59e0b' }}>
+                                                        • Shortfall: ZMW {Number(c.shortfall_zmw).toLocaleString()}
+                                                    </span>
+                                                )}
                                             </p>
                                         </div>
                                     </div>
-                                    <span className="text-[11px] px-2 py-0.5 rounded-full font-medium"
-                                        style={{ background: `${meta.color}15`, color: meta.color }}>
-                                        {meta.label}
-                                    </span>
+                                    <div className="flex items-center gap-2">
+                                        {pendingCorrections.some(pc => pc.expected_cashing_id === c.id) ? (
+                                            <span className="text-[10px] px-2 py-0.5 rounded-full font-medium"
+                                                style={{ background: '#f59e0b20', color: '#f59e0b' }}>
+                                                Correction Pending
+                                            </span>
+                                        ) : (
+                                            <span className="text-[11px] px-2 py-0.5 rounded-full font-medium"
+                                                style={{ background: `${meta.color}15`, color: meta.color }}>
+                                                {meta.label}
+                                            </span>
+                                        )}
+                                        {c.transaction_id && (c.status === 'recorded' || c.status === 'late_driver' || c.status === 'partial') && (
+                                            <button
+                                                onClick={() => setMispostingCashing(c)}
+                                                title={pendingCorrections.some(pc => pc.expected_cashing_id === c.id) ? "View correction status" : "Report a mispost"}
+                                                className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 hover:text-slate-700 dark:hover:text-slate-300 transition-colors cursor-pointer"
+                                            >
+                                                <FileEdit size={13} />
+                                            </button>
+                                        )}
+                                    </div>
                                 </div>
                             );
                         })}
@@ -728,6 +858,16 @@ export function DriverHome() {
                             <p className="text-xs" style={{ color: 'var(--ff-text-muted)' }}>
                                 Period: <strong>Week {loggingCashing.week_number}</strong> ({fmtDate(loggingCashing.expected_date)})
                             </p>
+                            {loggingCashing.target_amount_zmw != null && loggingCashing.target_amount_zmw > 0 && (
+                                <p className="text-xs mt-1" style={{ color: 'var(--ff-text-muted)' }}>
+                                    Contracted Target: <strong style={{ color: 'var(--ff-green)' }}>ZMW {Number(loggingCashing.target_amount_zmw).toLocaleString()}</strong>
+                                </p>
+                            )}
+                            {loggingCashing.status === 'partial' && loggingCashing.shortfall_zmw != null && (
+                                <p className="text-xs mt-1" style={{ color: '#f59e0b', fontWeight: 600 }}>
+                                    Remaining Shortfall: ZMW {Number(loggingCashing.shortfall_zmw).toLocaleString()}
+                                </p>
+                            )}
                         </div>
 
                         <form onSubmit={e => { e.preventDefault(); handleSubmitCashing(); }} className="flex flex-col gap-4">
@@ -822,6 +962,17 @@ export function DriverHome() {
                     </div>
                 </div>
             )}
+
+            {/* Mispost / Correction Modal */}
+            <ReportMispostModal
+                open={!!mispostingCashing}
+                cashing={mispostingCashing}
+                onClose={() => setMispostingCashing(null)}
+                onSuccess={() => {
+                    refetch();
+                    fetchPendingCorrections();
+                }}
+            />
         </div>
     );
 }

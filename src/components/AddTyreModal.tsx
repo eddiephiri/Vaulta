@@ -1,3 +1,4 @@
+import { todayLocal } from '../lib/dates';
 import { useState, useEffect } from 'react';
 import type { FormEvent } from 'react';
 import { X } from 'lucide-react';
@@ -57,7 +58,7 @@ export function AddTyreModal({ open, onClose, onSuccess, vehicles, initialData }
 
     const [form, setForm] = useState({
         vehicle_id: '',
-        date: new Date().toISOString().slice(0, 10),
+        date: todayLocal(),
         position: 'front_left' as TyrePosition,
         brand: 'Bridgestone',
         brandOther: '',
@@ -90,7 +91,7 @@ export function AddTyreModal({ open, onClose, onSuccess, vehicles, initialData }
         } else {
             setForm({
                 vehicle_id: vehicles[0]?.id ?? '',
-                date: new Date().toISOString().slice(0, 10),
+                date: todayLocal(),
                 position: 'front_left',
                 brand: 'Bridgestone',
                 brandOther: '',

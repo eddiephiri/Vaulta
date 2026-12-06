@@ -1,3 +1,4 @@
+import { todayLocal } from '../lib/dates';
 import { useState, useMemo } from 'react';
 import { Download, TrendingUp, Car, Receipt, FileCheck2 } from 'lucide-react';
 import { PageHeader } from '../components/PageHeader';
@@ -133,7 +134,7 @@ export function Reports() {
     }, [filteredExpenses]);
 
     // License status
-    const today = new Date().toISOString().slice(0, 10);
+    const today = todayLocal();
     const licenseStatus = (r: typeof licenseRecords[number]) => {
         const isExpired = r.expiry_date < today;
         const isExpSoon = !isExpired && expiring.some(e => e.id === r.id);
@@ -160,7 +161,7 @@ export function Reports() {
     );
 
     const handleExport = () => {
-        const dateSuffix = fromDate || toDate ? `${fromDate || 'start'}_to_${toDate || 'today'}` : new Date().toISOString().slice(0, 10);
+        const dateSuffix = fromDate || toDate ? `${fromDate || 'start'}_to_${toDate || 'today'}` : todayLocal();
 
         if (activeReport === 'profit_loss') {
             const rows: (string | number)[][] = [

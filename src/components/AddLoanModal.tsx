@@ -1,3 +1,4 @@
+import { todayLocal } from '../lib/dates';
 import { useState, useEffect } from 'react';
 import type { FormEvent } from 'react';
 import { X } from 'lucide-react';
@@ -34,7 +35,7 @@ const LABEL_STYLE = {
 
 export function AddLoanModal({ open, onClose, onSuccess, drivers, initialDriverId }: AddLoanModalProps) {
     const { activeWorkspaceId } = useWorkspace();
-    const today = new Date().toISOString().slice(0, 10);
+    const today = todayLocal();
 
     const [form, setForm] = useState({
         driver_id: '',

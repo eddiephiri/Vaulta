@@ -3,6 +3,7 @@ import { Home, User, LogOut, Sun, Moon } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth';
 import { useDriver } from '../contexts/DriverContext';
 import { useTheme } from '../contexts/ThemeContext';
+import { WhatsNewButton } from './WhatsNewModal';
 
 const NAV = [
     { to: '/driver', label: 'Home', icon: Home, end: true },
@@ -27,7 +28,8 @@ export function DriverLayout() {
                         </span>
                     )}
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-1.5">
+                    <WhatsNewButton audience="driver" />
                     <button onClick={toggleTheme} title="Toggle theme"
                         className="p-2 rounded-lg transition-colors flex items-center justify-center cursor-pointer"
                         style={{ color: 'var(--ff-text-muted)', border: 'none', background: 'none' }}>

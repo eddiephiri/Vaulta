@@ -1,3 +1,4 @@
+import { todayLocal } from '../lib/dates';
 import { useState } from 'react';
 import { Plus, FileCheck2, AlertTriangle, Pencil } from 'lucide-react';
 import { PageHeader } from '../components/PageHeader';
@@ -45,7 +46,7 @@ export function Licensing() {
     const countByType = (type: string) =>
         records.filter(r => r.license_type === type).length;
 
-    const today = new Date().toISOString().slice(0, 10);
+    const today = todayLocal();
     const expired = records.filter(r => r.expiry_date < today);
 
     const fmt = (n: number) =>

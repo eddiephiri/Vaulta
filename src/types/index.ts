@@ -137,6 +137,7 @@ export interface CashingSchedule {
     salary_week: number;         // which week is pay week (default 4)
     /** The real-world start of week 1. Defaults to schedule created_at. */
     anchor_date?: string | null;
+    target_amount_zmw?: number;
     active: boolean;
     notes?: string;
     created_at: string;
@@ -144,7 +145,7 @@ export interface CashingSchedule {
 
 // ─── Expected Cashings ────────────────────────────────────────────────────────
 
-export type CashingStatus = 'pending' | 'recorded' | 'late_driver' | 'late_admin' | 'deferred_to_salary';
+export type CashingStatus = 'pending' | 'recorded' | 'late_driver' | 'late_admin' | 'deferred_to_salary' | 'partial';
 
 export interface ExpectedCashing {
     id: string;
@@ -155,9 +156,48 @@ export interface ExpectedCashing {
     expected_date: string;
     is_salary_week: boolean;
     week_number: number;
+    target_amount_zmw?: number;
+    shortfall_zmw?: number;
     transaction_id?: string | null;
     status: CashingStatus;
     notes?: string;
+    created_at: string;
+}
+
+export interface DriverArrearsSummary {
+    driver_id: string;
+    driver_name: string;
+    vehicle_plate: string;
+    cashing_arrears_zmw: number;
+    active_loans_zmw: number;
+    total_debt_zmw: number;
+    missed_cashings_cnt: number;
+    partial_cashings_cnt: number;
+}
+
+// ─── Driver Cashing Corrections (Mispost Management) ─────────────────────────
+
+export type CorrectionReasonCode = 'wrong_reference' | 'wrong_amount' | 'wrong_cashing' | 'duplicate' | 'quick_edit' | 'other';
+export type CorrectionStatus = 'pending' | 'approved' | 'rejected' | 'auto_applied' | 'cancelled';
+
+export interface DriverCashingCorrection {
+    id: string;
+    workspace_id: string;
+    driver_id: string;
+    driver?: Pick<Driver, 'id' | 'name' | 'phone'> & { vehicle?: Pick<Vehicle, 'id' | 'plate' | 'make' | 'model'> };
+    expected_cashing_id: string;
+    expected_cashing?: ExpectedCashing;
+    transaction_id: string;
+    original_amount_zmw: number;
+    original_reference: string;
+    proposed_amount_zmw: number;
+    proposed_reference: string;
+    reason_code: CorrectionReasonCode;
+    driver_notes?: string | null;
+    status: CorrectionStatus;
+    reviewed_by?: string | null;
+    reviewed_at?: string | null;
+    rejection_notes?: string | null;
     created_at: string;
 }
 

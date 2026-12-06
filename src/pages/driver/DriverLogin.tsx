@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom';
 import { Truck, Loader2 } from 'lucide-react';
 import { useAuth } from '../../hooks/useAuth';
 import { phoneToDriverEmail } from '../../lib/driverAuth';
+import { PasswordInput } from '../../components/PasswordInput';
 
 export function DriverLogin() {
     const { signIn } = useAuth();
@@ -85,8 +86,7 @@ export function DriverLogin() {
                                 style={{ color: 'var(--ff-text-muted)' }}>
                                 Password
                             </label>
-                            <input
-                                type="password"
+                            <PasswordInput
                                 autoComplete="current-password"
                                 value={password}
                                 onChange={e => setPassword(e.target.value)}

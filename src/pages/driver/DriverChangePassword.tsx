@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { ShieldCheck, Loader2 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
+import { PasswordInput } from '../../components/PasswordInput';
 
 interface Props {
     /** Called after the password is changed and the must-change flag is cleared. */
@@ -27,9 +28,17 @@ export function DriverChangePassword({ onDone }: Props) {
             password,
             data: { must_change_password: false },
         });
-        setLoading(false);
 
-        if (err) { setError(err.message); return; }
+        if (err) {
+            setLoading(false);
+            setError(err.message);
+            return;
+        }
+
+        // Refresh the session so session.user.user_metadata.must_change_password
+        // is cleared in memory and the portal immediately transitions into the dashboard.
+        await supabase.auth.refreshSession();
+        setLoading(false);
         onDone();
     };
 
@@ -62,7 +71,7 @@ export function DriverChangePassword({ onDone }: Props) {
                             <label className="block text-xs font-semibold uppercase tracking-wide mb-2" style={{ color: 'var(--ff-text-muted)' }}>
                                 New Password
                             </label>
-                            <input type="password" autoComplete="new-password" autoFocus value={password}
+                            <PasswordInput autoComplete="new-password" autoFocus value={password}
                                 onChange={e => setPassword(e.target.value)} placeholder="••••••••"
                                 className="w-full h-12 rounded-xl px-4 text-base outline-none"
                                 style={{ background: 'var(--ff-bg)', color: 'var(--ff-text-primary)', border: '1px solid var(--ff-border)' }} />
@@ -71,7 +80,7 @@ export function DriverChangePassword({ onDone }: Props) {
                             <label className="block text-xs font-semibold uppercase tracking-wide mb-2" style={{ color: 'var(--ff-text-muted)' }}>
                                 Confirm Password
                             </label>
-                            <input type="password" autoComplete="new-password" value={confirm}
+                            <PasswordInput autoComplete="new-password" value={confirm}
                                 onChange={e => setConfirm(e.target.value)} placeholder="••••••••"
                                 className="w-full h-12 rounded-xl px-4 text-base outline-none"
                                 style={{ background: 'var(--ff-bg)', color: 'var(--ff-text-primary)', border: '1px solid var(--ff-border)' }} />

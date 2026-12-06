@@ -1,6 +1,8 @@
+import { todayLocal } from '../lib/dates';
 import { useState, useMemo } from 'react';
 import { X, CheckCircle2, AlertCircle, ChevronRight, Check } from 'lucide-react';
 import { supabase } from '../lib/supabase';
+import { syncCashingFromLedger } from '../lib/cashingStatus';
 import { useWorkspace } from '../contexts/WorkspaceContext';
 import { parseSmsMessages } from '../lib/smsParser';
 import type { ParsedSms } from '../lib/smsParser';
@@ -122,7 +124,7 @@ export function ParseCashingSmsModal({
                     app_id: 'transport',
                     type: 'income',
                     reference_entity_id: selectedVehicleId,
-                    date: res.date || new Date().toISOString().slice(0, 10),
+                    date: res.date || todayLocal(),
                     amount_zmw: res.amount,
                     description: 'Recorded via SMS parser',
                     metadata: {
@@ -143,12 +145,9 @@ export function ParseCashingSmsModal({
 
                 // 2. Update expected cashing
                 if (txData?.id) {
-                    const { error: ecError } = await supabase
-                        .from('expected_cashings')
-                        .update({ status: 'recorded', transaction_id: txData.id })
-                        .eq('id', cashingId);
-                    
-                    if (ecError) throw ecError;
+                    // Judge total paid against the week's target (partial if short).
+                    const { error: ecError } = await syncCashingFromLedger(cashingId);
+                    if (ecError) throw new Error(ecError);
                 }
             }
             

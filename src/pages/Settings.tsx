@@ -5,6 +5,7 @@ import { useAuth } from '../hooks/useAuth';
 import { useWorkspace } from '../contexts/WorkspaceContext';
 import { supabase } from '../lib/supabase';
 import { InviteMemberModal } from '../components/InviteMemberModal';
+import { PasswordInput } from '../components/PasswordInput';
 import { UserPlus, Users, Save, CheckCircle2, AlertCircle, X, Moon, Sun, ArrowLeft, Layout as LayoutIcon } from 'lucide-react';
 import { useTheme } from '../contexts/ThemeContext';
 
@@ -180,8 +181,7 @@ export function Settings() {
                         <label className="block text-xs font-bold uppercase tracking-wider mb-2 opacity-50" style={{ color: 'var(--ff-text-muted)' }}>
                             New Password
                         </label>
-                        <input
-                            type="password"
+                        <PasswordInput
                             value={password}
                             onChange={e => setPassword(e.target.value)}
                             placeholder="••••••••"
@@ -194,8 +194,7 @@ export function Settings() {
                         <label className="block text-xs font-bold uppercase tracking-wider mb-2 opacity-50" style={{ color: 'var(--ff-text-muted)' }}>
                             Confirm Password
                         </label>
-                        <input
-                            type="password"
+                        <PasswordInput
                             value={confirmPassword}
                             onChange={e => setConfirmPassword(e.target.value)}
                             placeholder="••••••••"

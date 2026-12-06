@@ -1,3 +1,4 @@
+import { todayLocal } from '../lib/dates';
 import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '../lib/supabase';
 import { useWorkspace } from '../contexts/WorkspaceContext';
@@ -134,7 +135,7 @@ export function useWishlists(appId: string): UseWishlistsReturn {
                     app_id: item.app_id,
                     type: 'expense',
                     amount_zmw: amount,
-                    date: new Date().toISOString().slice(0, 10),
+                    date: todayLocal(),
                     description: `Wishlist: ${item.name}`,
                     metadata: {
                         category: item.category ?? 'other',
@@ -152,7 +153,7 @@ export function useWishlists(appId: string): UseWishlistsReturn {
             .from('wishlists')
             .update({
                 status: 'purchased',
-                purchase_date: new Date().toISOString().slice(0, 10),
+                purchase_date: todayLocal(),
                 actual_price_zmw: actual_price_zmw ?? null,
                 linked_transaction_id,
             })

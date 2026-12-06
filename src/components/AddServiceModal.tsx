@@ -1,3 +1,4 @@
+import { todayLocal } from '../lib/dates';
 import { useState, useEffect } from 'react';
 import type { FormEvent } from 'react';
 import { X } from 'lucide-react';
@@ -46,7 +47,7 @@ export function AddServiceModal({ open, onClose, onSuccess, vehicles, initialDat
 
     const [form, setForm] = useState({
         vehicle_id: '',
-        date: new Date().toISOString().slice(0, 10),
+        date: todayLocal(),
         description: 'Engine oil change',
         descriptionOther: '',
         service_provider: '',
@@ -74,7 +75,7 @@ export function AddServiceModal({ open, onClose, onSuccess, vehicles, initialDat
         } else {
             setForm({
                 vehicle_id: vehicles[0]?.id ?? '',
-                date: new Date().toISOString().slice(0, 10),
+                date: todayLocal(),
                 description: 'Engine oil change',
                 descriptionOther: '',
                 service_provider: '',

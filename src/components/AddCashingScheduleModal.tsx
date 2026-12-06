@@ -28,6 +28,7 @@ const INITIAL = {
     cycle_weeks: '4',
     salary_week: '4',
     anchor_date: '',   // populated automatically from driver hire_date
+    target_amount_zmw: '',
     notes: '',
 };
 
@@ -81,6 +82,7 @@ export function AddCashingScheduleModal({ open, onClose, onSuccess, vehicles, dr
             cycle_weeks: cycleWeeks,
             salary_week: salaryWeek,
             anchor_date: form.anchor_date,
+            target_amount_zmw: form.target_amount_zmw ? parseFloat(form.target_amount_zmw) : 0,
             notes: form.notes.trim() || null,
         };
 
@@ -175,6 +177,23 @@ export function AddCashingScheduleModal({ open, onClose, onSuccess, vehicles, dr
                                 <option key={s.value} value={s.value}>{s.label}</option>
                             ))}
                         </select>
+                    </div>
+
+                    {/* Contracted Cashing Target */}
+                    <div>
+                        <label style={labelStyle}>Contracted Cashing Target (ZMW per week)</label>
+                        <input
+                            type="number"
+                            step="0.01"
+                            min="0"
+                            placeholder="e.g. 2800.00"
+                            style={inputStyle}
+                            value={form.target_amount_zmw}
+                            onChange={e => set('target_amount_zmw', e.target.value)}
+                        />
+                        <p className="text-xs mt-1" style={{ color: 'var(--ff-text-muted)' }}>
+                            Expected weekly remittance for regular cashing weeks. Used to detect shortfalls and track arrears.
+                        </p>
                     </div>
 
                     {/* Anchor Date */}

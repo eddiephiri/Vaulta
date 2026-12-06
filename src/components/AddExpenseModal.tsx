@@ -1,3 +1,4 @@
+import { todayLocal } from '../lib/dates';
 import { useState, useEffect } from 'react';
 import type { FormEvent } from 'react';
 import { X, Info } from 'lucide-react';
@@ -56,7 +57,7 @@ export function AddExpenseModal({ open, onClose, onSuccess, vehicles, drivers = 
 
     const [form, setForm] = useState({
         vehicle_id: '',
-        date: new Date().toISOString().slice(0, 10),
+        date: todayLocal(),
         amount_zmw: '',
         category: 'fuel' as ExpenseCategory,
         description: '',
@@ -85,7 +86,7 @@ export function AddExpenseModal({ open, onClose, onSuccess, vehicles, drivers = 
         } else {
             setForm({
                 vehicle_id: vehicles[0]?.id ?? '',
-                date: new Date().toISOString().slice(0, 10),
+                date: todayLocal(),
                 amount_zmw: '',
                 category: 'fuel',
                 description: '',

@@ -1,10 +1,11 @@
 import { useState } from 'react';
-import { Plus, Users, Phone, Car, Banknote, Pencil, KeyRound, ClipboardCheck, Coins } from 'lucide-react';
+import { Plus, Users, Phone, Car, Banknote, Pencil, KeyRound, ClipboardCheck, Coins, AlertCircle } from 'lucide-react';
 import { PageHeader } from '../components/PageHeader';
 import { useDrivers } from '../hooks/useDrivers';
 import { useVehicles } from '../hooks/useVehicles';
 import { useDriverReviewFlags } from '../hooks/useDriverReviewFlags';
 import { useDriverAdvances } from '../hooks/useDriverAdvances';
+import { useDriverArrears } from '../hooks/useDriverArrears';
 import { AddDriverModal } from '../components/AddDriverModal';
 import { ProvisionDriverModal } from '../components/ProvisionDriverModal';
 import { DriverReviewModal } from '../components/DriverReviewModal';
@@ -25,10 +26,20 @@ export function Drivers() {
     const { canEditApp } = useWorkspace();
     const { drivers, loading: driversLoading, error: driversError, refetch } = useDrivers();
     const { advances, loading: advancesLoading, error: advancesError, refetch: refetchAdvances } = useDriverAdvances();
+    const {
+        arrears,
+        loading: arrearsLoading,
+        refetch: refetchArrears,
+        totalCashingArrears,
+        totalActiveLoans,
+        totalWorkspaceDebt,
+        totalMissedCashings,
+        totalPartialCashings,
+    } = useDriverArrears();
     const { vehicles } = useVehicles();
     const { flagged, refetch: refetchFlags } = useDriverReviewFlags();
 
-    const loading = driversLoading || advancesLoading;
+    const loading = driversLoading || advancesLoading || arrearsLoading;
     const error = driversError || advancesError;
 
     const filteredDrivers = drivers.filter((d) => {
@@ -80,6 +91,30 @@ export function Drivers() {
                 </div>
             ) : (
                 <>
+                    {/* Arrears & Debt Governance KPI Summary */}
+                    <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-6">
+                        <div className="rounded-xl p-4 border" style={{ background: 'var(--ff-surface)', borderColor: 'var(--ff-border)' }}>
+                            <p className="text-xs" style={{ color: 'var(--ff-text-muted)' }}>Cashing Target Arrears</p>
+                            <p className="text-lg font-bold mt-0.5" style={{ color: '#f59e0b' }}>{fmt(totalCashingArrears)}</p>
+                            <p className="text-[11px] mt-0.5" style={{ color: 'var(--ff-text-muted)' }}>Unpaid past schedules</p>
+                        </div>
+                        <div className="rounded-xl p-4 border" style={{ background: 'var(--ff-surface)', borderColor: 'var(--ff-border)' }}>
+                            <p className="text-xs" style={{ color: 'var(--ff-text-muted)' }}>Unsettled Cashings</p>
+                            <p className="text-lg font-bold mt-0.5 text-orange-500">{totalMissedCashings + totalPartialCashings}</p>
+                            <p className="text-[11px] mt-0.5" style={{ color: 'var(--ff-text-muted)' }}>{totalMissedCashings} missed · {totalPartialCashings} partial</p>
+                        </div>
+                        <div className="rounded-xl p-4 border" style={{ background: 'var(--ff-surface)', borderColor: 'var(--ff-border)' }}>
+                            <p className="text-xs" style={{ color: 'var(--ff-text-muted)' }}>Active Advances / Loans</p>
+                            <p className="text-lg font-bold mt-0.5" style={{ color: 'var(--ff-accent)' }}>{fmt(totalActiveLoans)}</p>
+                            <p className="text-[11px] mt-0.5" style={{ color: 'var(--ff-text-muted)' }}>Remaining loan balances</p>
+                        </div>
+                        <div className="rounded-xl p-4 border" style={{ background: 'var(--ff-surface)', borderColor: 'var(--ff-border)' }}>
+                            <p className="text-xs" style={{ color: 'var(--ff-text-muted)' }}>Total Fleet Exposure</p>
+                            <p className="text-lg font-bold mt-0.5 text-rose-500">{fmt(totalWorkspaceDebt)}</p>
+                            <p className="text-[11px] mt-0.5" style={{ color: 'var(--ff-text-muted)' }}>Net driver receivables</p>
+                        </div>
+                    </div>
+
                     <div className="mb-6">
                         <SearchInput
                             value={searchQuery}
@@ -224,6 +259,37 @@ export function Drivers() {
                                             );
                                         })()}
 
+                                        {(() => {
+                                            const da = arrears.find(a => a.driver_id === driver.id);
+                                            if (!da || da.total_debt_zmw <= 0) return null;
+                                            const missedCnt = Number(da.missed_cashings_cnt || 0);
+                                            const partialCnt = Number(da.partial_cashings_cnt || 0);
+                                            const totalUnsettled = missedCnt + partialCnt;
+
+                                            return (
+                                                <div className="mt-2 pt-2 border-t flex flex-col gap-1" style={{ borderColor: 'var(--ff-border)' }}>
+                                                    <div className="flex items-center justify-between text-xs">
+                                                        <span className="flex items-center gap-1.5 font-medium" style={{ color: '#f59e0b' }}>
+                                                            <AlertCircle size={12} />
+                                                            Cashing Debt:
+                                                        </span>
+                                                        <strong style={{ color: '#f59e0b' }}>
+                                                            {fmt(da.cashing_arrears_zmw)}
+                                                        </strong>
+                                                    </div>
+                                                    {totalUnsettled > 0 && (
+                                                        <p className="text-[10px]" style={{ color: 'var(--ff-text-muted)' }}>
+                                                            {totalUnsettled} unsettled cashing{totalUnsettled > 1 ? 's' : ''} ({missedCnt} missed, {partialCnt} partial)
+                                                        </p>
+                                                    )}
+                                                    <div className="flex items-center justify-between text-xs font-semibold mt-0.5">
+                                                        <span style={{ color: 'var(--ff-text-primary)' }}>Total Obligation:</span>
+                                                        <span className="text-rose-500">{fmt(da.total_debt_zmw)}</span>
+                                                    </div>
+                                                </div>
+                                            );
+                                        })()}
+
                                         {driver.hire_date && (
                                             <p className="text-xs" style={{ color: 'var(--ff-text-muted)' }}>
                                                 Hired: {driver.hire_date}
@@ -253,8 +319,8 @@ export function Drivers() {
 
             <AddDriverModal
                 open={showModal}
-                onClose={handleClose}
-                onSuccess={refetch}
+                onClose={() => { handleClose(); refetchArrears(); }}
+                onSuccess={() => { refetch(); refetchArrears(); }}
                 vehicles={vehicles}
                 drivers={drivers}
                 initialData={editing ?? undefined}
@@ -270,7 +336,7 @@ export function Drivers() {
             <DriverReviewModal
                 open={!!reviewing}
                 onClose={() => setReviewing(null)}
-                onChange={() => { refetchFlags(); refetch(); }}
+                onChange={() => { refetchFlags(); refetch(); refetchArrears(); }}
                 driver={reviewing}
             />
 
@@ -281,6 +347,7 @@ export function Drivers() {
                     onSuccess={() => {
                         refetch();
                         refetchAdvances();
+                        refetchArrears();
                     }}
                     drivers={drivers}
                     initialDriverId={loaningDriver.id}

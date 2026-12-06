@@ -14,7 +14,7 @@ import { useMediaQuery, MOBILE } from '../hooks/useMediaQuery';
 import { WorkspaceSwitcher } from './WorkspaceSwitcher';
 import { ModuleSwitcher } from './ModuleSwitcher';
 import { MobileBottomNav } from './MobileBottomNav';
-
+import { WhatsNewButton } from './WhatsNewModal';
 import { useWorkspace } from '../contexts/WorkspaceContext';
 import { getAppByPath } from '../lib/apps';
 
@@ -268,7 +268,7 @@ export function Layout() {
                         </div>
                     </div>
                     <div className="flex items-center gap-2 sm:gap-4">
-
+                        <WhatsNewButton audience="admin" />
                         <WorkspaceSwitcher />
                         {!isMobile && (
                             <div className="text-sm" style={{ color: 'var(--ff-text-muted)' }}>

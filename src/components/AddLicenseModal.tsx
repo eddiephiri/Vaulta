@@ -1,3 +1,4 @@
+import { todayLocal } from '../lib/dates';
 import { useState, useEffect } from 'react';
 import type { FormEvent } from 'react';
 import { X } from 'lucide-react';
@@ -49,7 +50,7 @@ const LABEL_STYLE = {
 
 export function AddLicenseModal({ open, onClose, onSuccess, vehicles, initialData }: AddLicenseModalProps) {
     const isEdit = !!initialData;
-    const today = new Date().toISOString().slice(0, 10);
+    const today = todayLocal();
 
     const [form, setForm] = useState({
         vehicle_id: '',

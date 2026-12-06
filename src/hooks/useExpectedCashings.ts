@@ -1,3 +1,4 @@
+import { todayLocal } from '../lib/dates';
 import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '../lib/supabase';
 import type { ExpectedCashing } from '../types';
@@ -38,10 +39,10 @@ export function useExpectedCashings(vehicleId?: string): UseExpectedCashingsRetu
 
     useEffect(() => { fetchCashings(); }, [fetchCashings]);
 
-    const today = new Date().toISOString().slice(0, 10);
+    const today = todayLocal();
     const overdue = cashings.filter(
         c => c.status === 'pending'
-          && c.expected_date <= today
+          && c.expected_date < today   // due today is not overdue yet
           && !c.is_salary_week
           && c.vehicle?.status === 'active'   // suppress overdue alerts for inactive vehicles
     );

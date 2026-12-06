@@ -1,7 +1,9 @@
+import { todayLocal } from '../lib/dates';
 import { useState, useEffect } from 'react';
 import type { FormEvent } from 'react';
 import { X, AlertTriangle, Trash2 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
+import { syncCashingFromLedger } from '../lib/cashingStatus';
 import { useWorkspace } from '../contexts/WorkspaceContext';
 import type { Vehicle, IncomeSource, Driver, IncomeRecord, CashingSchedule } from '../types';
 
@@ -54,7 +56,7 @@ const LABEL_STYLE = {
 export function AddIncomeModal({ open, onClose, onSuccess, vehicles, drivers = [], schedules = [], prefill, initialData }: AddIncomeModalProps) {
     const { activeWorkspaceId } = useWorkspace();
     const isEdit = !!initialData;
-    const today = new Date().toISOString().slice(0, 10);
+    const today = todayLocal();
 
     const [form, setForm] = useState({
         vehicle_id: '',
@@ -161,9 +163,20 @@ export function AddIncomeModal({ open, onClose, onSuccess, vehicles, drivers = [
         };
 
         if (isEdit) {
-            const { error: supaErr } = await supabase.from('transactions').update(payload).eq('id', initialData!.id);
+            // Keep metadata the form doesn't edit (expected_cashing_id, target,
+            // sender…) — overwriting it would unlink the record from its cashing.
+            const editPayload = {
+                ...payload,
+                metadata: { ...(initialData!.metadata ?? {}), ...payload.metadata },
+            };
+            const { error: supaErr } = await supabase.from('transactions').update(editPayload).eq('id', initialData!.id);
+            if (supaErr) { setSubmitting(false); setError(supaErr.message); return; }
+            const linkedCashingId = initialData!.metadata?.expected_cashing_id;
+            if (linkedCashingId) {
+                const { error: syncErr } = await syncCashingFromLedger(linkedCashingId);
+                if (syncErr) { setSubmitting(false); setError(`Saved, but the cashing status could not be updated: ${syncErr}`); return; }
+            }
             setSubmitting(false);
-            if (supaErr) { setError(supaErr.message); return; }
             onSuccess();
             onClose();
             return;
@@ -196,10 +209,14 @@ export function AddIncomeModal({ open, onClose, onSuccess, vehicles, drivers = [
         }
 
         if (prefill?.expected_cashing_id && incomeData?.id) {
-            await supabase
-                .from('expected_cashings')
-                .update({ status: cashingStatus, transaction_id: incomeData.id })
-                .eq('id', prefill.expected_cashing_id);
+            // Judge the total paid for this week (incl. earlier part-payments)
+            // against its target: short → partial with a shortfall.
+            const { error: syncErr } = await syncCashingFromLedger(prefill.expected_cashing_id, cashingStatus);
+            if (syncErr) {
+                setSubmitting(false);
+                setError(`Income saved, but the cashing status could not be updated: ${syncErr}`);
+                return;
+            }
         }
 
         setSubmitting(false);
@@ -229,24 +246,9 @@ export function AddIncomeModal({ open, onClose, onSuccess, vehicles, drivers = [
         }
 
         // If linked to an expected cashing, check if another transaction still references it
+        // Re-judge the cashing on what's left (pending / partial / collected).
         if (cashingId) {
-            const { data: remainingTx } = await supabase
-                .from('transactions')
-                .select('id')
-                .eq('metadata->>expected_cashing_id', cashingId)
-                .limit(1);
-
-            if (remainingTx && remainingTx.length > 0) {
-                await supabase
-                    .from('expected_cashings')
-                    .update({ transaction_id: remainingTx[0].id })
-                    .eq('id', cashingId);
-            } else {
-                await supabase
-                    .from('expected_cashings')
-                    .update({ status: 'pending', transaction_id: null })
-                    .eq('id', cashingId);
-            }
+            await syncCashingFromLedger(cashingId);
         }
 
         setDeleting(false);
@@ -283,7 +285,7 @@ export function AddIncomeModal({ open, onClose, onSuccess, vehicles, drivers = [
                 {isSalaryWeek && !isEdit && (
                     <div style={{ marginBottom: 16, padding: '10px 14px', borderRadius: 8, background: '#a855f715', border: '1px solid #a855f740', fontSize: 13, color: '#a855f7', display: 'flex', gap: 8 }}>
                         <AlertTriangle size={16} style={{ flexShrink: 0, marginTop: 1 }} />
-                        This is the salary week — remember to log driver salary and any service costs as separate expenses.
+                        Salary week — the driver keeps this week's takings as their pay, so nothing is owed. Don't log a salary expense for it; log only costs you paid yourself (e.g. a service).
                     </div>
                 )}
 

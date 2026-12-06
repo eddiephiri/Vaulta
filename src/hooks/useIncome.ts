@@ -1,3 +1,4 @@
+import { localDate } from '../lib/dates';
 import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '../lib/supabase';
 import type { IncomeRecord } from '../types';
@@ -23,7 +24,7 @@ function startOf(unit: 'day' | 'week' | 'month'): string {
         d.setDate(1);
         d.setHours(0, 0, 0, 0);
     }
-    return d.toISOString().slice(0, 10);
+    return localDate(d);
 }
 
 export function useIncome(vehicleId?: string): UseIncomeReturn {

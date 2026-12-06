@@ -3,6 +3,7 @@ import type { FormEvent } from 'react';
 import { useAuth } from '../hooks/useAuth';
 import { Link } from 'react-router-dom';
 import { Lock, Building2 } from 'lucide-react';
+import { PasswordInput } from '../components/PasswordInput';
 
 const GoogleIcon = () => (
     <svg width="18" height="18" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
@@ -134,8 +135,7 @@ export function Login() {
                                         Forgot Password?
                                     </Link>
                                 </div>
-                                <input
-                                    type="password"
+                                <PasswordInput
                                     autoComplete="current-password"
                                     value={password}
                                     onChange={e => setPassword(e.target.value)}

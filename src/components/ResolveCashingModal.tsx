@@ -79,10 +79,15 @@ export function ResolveCashingModal({ open, onClose, onSuccess, cashing }: Resol
         setError(null);
         setSubmitting(true);
 
-        const updatePayload: { status: ExpectedCashing['status']; notes: string | null; transaction_id?: string | null } = {
+        const updatePayload: { status: ExpectedCashing['status']; notes: string | null; transaction_id?: string | null; shortfall_zmw?: number } = {
             status,
             notes: notes.trim() || null,
         };
+
+        // Only a partial cashing carries a shortfall; any other status settles it.
+        if (status !== 'partial') {
+            updatePayload.shortfall_zmw = 0;
+        }
 
         if (status === 'pending') {
             updatePayload.transaction_id = null;
@@ -171,7 +176,17 @@ export function ResolveCashingModal({ open, onClose, onSuccess, cashing }: Resol
                             <option value="late_admin">Collected (Late by Admin)</option>
                             <option value="deferred_to_salary">Deferred to Salary Week</option>
                             <option value="pending">Pending (Uncollected)</option>
+                            {cashing.status === 'partial' && (
+                                <option value="partial">
+                                    Partial (ZMW {Number(cashing.shortfall_zmw ?? 0).toFixed(2)} still owed)
+                                </option>
+                            )}
                         </select>
+                        {cashing.status === 'partial' && status !== 'partial' && (
+                            <p style={{ marginTop: 6, fontSize: 11, color: '#f59e0b' }}>
+                                Changing this clears the ZMW {Number(cashing.shortfall_zmw ?? 0).toFixed(2)} shortfall — it will no longer count as owed.
+                            </p>
+                        )}
                     </div>
 
                     <div>

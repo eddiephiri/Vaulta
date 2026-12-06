@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { useAuth } from '../hooks/useAuth';
 import { useNavigate } from 'react-router-dom';
+import { PasswordInput } from '../components/PasswordInput';
 
 export function ResetPassword() {
     const { updatePassword, signOut } = useAuth();
@@ -132,8 +133,7 @@ export function ResetPassword() {
                             <label style={{ display: 'block', fontSize: 12, color: 'var(--ff-text-muted)', marginBottom: 6 }}>
                                 New Password
                             </label>
-                            <input
-                                type="password"
+                            <PasswordInput
                                 autoFocus
                                 value={password}
                                 onChange={e => setPassword(e.target.value)}
@@ -156,8 +156,7 @@ export function ResetPassword() {
                             <label style={{ display: 'block', fontSize: 12, color: 'var(--ff-text-muted)', marginBottom: 6 }}>
                                 Confirm Password
                             </label>
-                            <input
-                                type="password"
+                            <PasswordInput
                                 value={confirmPassword}
                                 onChange={e => setConfirmPassword(e.target.value)}
                                 placeholder="••••••••"

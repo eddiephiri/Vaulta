@@ -1,5 +1,7 @@
+import { todayLocal } from '../lib/dates';
+import { vehicleOwed, getCurrentCycleCashings } from '../lib/cashingMetrics';
 import { useState, useEffect, useMemo } from 'react';
-import { Plus, CalendarClock, RefreshCw, ArrowLeftRight, Banknote, ChevronLeft, ChevronRight, CheckCircle2, Check, List, Grid3x3, Clock } from 'lucide-react';
+import { Plus, CalendarClock, RefreshCw, ArrowLeftRight, Banknote, ChevronLeft, ChevronRight, CheckCircle2, Check, List, Grid3x3, Clock, ShieldAlert } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { PageHeader } from '../components/PageHeader';
 import { useCashingSchedules } from '../hooks/useCashingSchedules';
@@ -7,11 +9,13 @@ import { useExpectedCashings } from '../hooks/useExpectedCashings';
 import { useVehicles } from '../hooks/useVehicles';
 import { useDrivers } from '../hooks/useDrivers';
 import { useIncome } from '../hooks/useIncome';
+import { useDriverCashingCorrections } from '../hooks/useDriverCashingCorrections';
 import { AddCashingScheduleModal } from '../components/AddCashingScheduleModal';
 import { AddIncomeModal } from '../components/AddIncomeModal';
 import { ResolveCashingModal } from '../components/ResolveCashingModal';
 import { SwapWeeksModal } from '../components/SwapWeeksModal';
 import { ParseCashingSmsModal } from '../components/ParseCashingSmsModal';
+import { FeatureTooltip } from '../components/FeatureTooltip';
 import { SearchInput } from '../components/SearchInput';
 import { Pagination } from '../components/Pagination';
 import { usePagination } from '../hooks/usePagination';
@@ -65,51 +69,12 @@ function buildCalendarCells(ym: string): (string | null)[] {
 function cashingStatusMeta(c: ExpectedCashing, today: string): { label: string; color: string } {
     if (c.status === 'recorded' || c.status === 'late_admin') return { label: 'Collected', color: '#22c55e' };
     if (c.status === 'late_driver') return { label: 'Collected (Late)', color: '#22c55e' };
+    if (c.status === 'partial') return { label: 'Partial', color: '#f59e0b' };
     if (c.status === 'deferred_to_salary') return { label: 'Deferred to Salary', color: '#a855f7' };
-    if (c.expected_date < today) return { label: 'Overdue', color: '#f59e0b' };
+    if (c.expected_date < today) return { label: 'Overdue', color: '#ef4444' };
     if (c.expected_date === today) return { label: 'Due Today', color: '#3b82f6' };
     return { label: 'Upcoming', color: '#94a3b8' };
 }
-
-const getCurrentCycleCashings = (vCashings: ExpectedCashing[], cycleWeeks: number) => {
-    if (!vCashings.length) return [];
-    const today = new Date().toISOString().slice(0, 10);
-
-    // Priority chain for determining which cashing to centre the cycle window on:
-    //
-    //  1. Oldest overdue pending — the one the admin/driver most needs to act on.
-    //     Anchoring here keeps the stepper focused on the unresolved debt rather
-    //     than jumping forward to a future resolved week.
-    //  2. Next upcoming pending — when there's no overdue, show what's next.
-    //  3. Last resolved (non-pending) — pure fallback when all pending rows are
-    //     in the future or none exist yet.
-    //
-    const overdueIdx = vCashings.findIndex(
-        c => c.status === 'pending' && c.expected_date <= today
-    );
-    const upcomingIdx = vCashings.findIndex(
-        c => c.status === 'pending' && c.expected_date > today
-    );
-    const lastResolvedIdx = (() => {
-        const idx = [...vCashings].map((c, i) => ({ c, i }))
-            .filter(({ c }) => c.status !== 'pending')
-            .pop();
-        return idx ? idx.i : -1;
-    })();
-
-    let anchorIdx =
-        overdueIdx !== -1  ? overdueIdx  :
-        upcomingIdx !== -1 ? upcomingIdx :
-        lastResolvedIdx !== -1 ? lastResolvedIdx :
-        vCashings.length - 1;
-
-    const anchorCashing = vCashings[anchorIdx];
-    const wkNum = anchorCashing.week_number;
-
-    // Walk back (wkNum - 1) positions to reach week 1 of this cycle.
-    const startIdx = Math.max(0, anchorIdx - (wkNum - 1));
-    return vCashings.slice(startIdx, startIdx + cycleWeeks);
-};
 
 export function CashingSchedules() {
     const { activeWorkspaceId, canEditApp } = useWorkspace();
@@ -133,7 +98,6 @@ export function CashingSchedules() {
         is_salary_week: boolean;
     } | null>(null);
 
-    const [clearingOverdue, setClearingOverdue] = useState(false);
 
     // Monthly cashing overview
     const [cashingMonth, setCashingMonth] = useState<string>(() => currentMonth());
@@ -151,10 +115,13 @@ export function CashingSchedules() {
     );
 
     const monthCounts = useMemo(() => {
-        const counts = { collected: 0, pending: 0, missed: 0, deferred: 0 };
+        const today = todayLocal();
+        const counts = { collected: 0, pending: 0, partial: 0, missed: 0, deferred: 0 };
         monthCashings.forEach(c => {
             if (c.status === 'recorded' || c.status === 'late_admin' || c.status === 'late_driver') counts.collected++;
+            else if (c.status === 'partial') counts.partial++;
             else if (c.status === 'deferred_to_salary') counts.deferred++;
+            else if (c.expected_date < today) counts.missed++;
             else counts.pending++;
         });
         return counts;
@@ -174,7 +141,7 @@ export function CashingSchedules() {
             if (!map.has(date)) map.set(date, []);
             map.get(date)!.push(ev);
         };
-        const today = new Date().toISOString().slice(0, 10);
+        const today = todayLocal();
         monthCashings.forEach(c => {
             const meta = cashingStatusMeta(c, today);
             add(c.expected_date, { type: 'expected', cashing: c, ...meta });
@@ -204,30 +171,17 @@ export function CashingSchedules() {
         fetchSwapRequests();
     }, [activeWorkspaceId]);
 
-    const handleClearOverdue = async () => {
-        if (!window.confirm('Are you sure you want to dismiss and clear all current overdue cashing reminders? This will delete the pending schedule reminders before today but will NOT remove any recorded income/salary data.')) {
-            return;
-        }
+    // Driver Mispost Corrections
+    const {
+        corrections,
+        refetch: refetchCorrections,
+        adminResolve,
+    } = useDriverCashingCorrections();
 
-        setClearingOverdue(true);
-        const today = new Date().toISOString().slice(0, 10);
-
-        const { error } = await supabase
-            .from('expected_cashings')
-            .delete()
-            .eq('status', 'pending')
-            .lte('expected_date', today)
-            .eq('is_salary_week', false);
-
-        setClearingOverdue(false);
-
-        if (error) {
-            alert('Failed to clear overdue reminders: ' + error.message);
-        } else {
-            refetch();
-            refetchOverdue();
-        }
-    };
+    const pendingCorrections = useMemo(
+        () => corrections.filter(c => c.status === 'pending'),
+        [corrections]
+    );
 
     const filteredSchedules = schedules.filter(s => {
         if (!searchQuery) return true;
@@ -241,7 +195,7 @@ export function CashingSchedules() {
     const { currentPage, totalPages, setCurrentPage, paginatedItems } = usePagination(filteredSchedules, 10);
 
     const renderCashingRow = (c: ExpectedCashing) => {
-        const today = new Date().toISOString().slice(0, 10);
+        const today = todayLocal();
         const meta = cashingStatusMeta(c, today);
         return (
             <div key={c.id} className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3 rounded-lg"
@@ -264,11 +218,22 @@ export function CashingSchedules() {
                     </div>
                     <p className="text-xs mt-1" style={{ color: 'var(--ff-text-muted)' }}>
                         Expected {c.expected_date} · Week {c.week_number}
+                        {c.target_amount_zmw != null && c.target_amount_zmw > 0 && (
+                            <span className="ml-2 font-medium" style={{ color: 'var(--ff-text-primary)' }}>
+                                · Target: ZMW {Number(c.target_amount_zmw).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                            </span>
+                        )}
+                        {c.status === 'partial' && c.shortfall_zmw != null && c.shortfall_zmw > 0 && (
+                            <span className="ml-2 px-1.5 py-0.5 rounded text-[11px] font-semibold"
+                                style={{ background: '#f59e0b20', color: '#f59e0b' }}>
+                                Shortfall: ZMW {Number(c.shortfall_zmw).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                            </span>
+                        )}
                     </p>
                 </div>
                 {canEditApp('transport') ? (
                     <div className="flex items-center gap-2">
-                        {c.status === 'pending' ? (
+                        {(c.status === 'pending' || c.status === 'partial') ? (
                             <button
                                 onClick={() => setIncomePrefill({
                                     vehicle_id: c.vehicle_id,
@@ -277,9 +242,9 @@ export function CashingSchedules() {
                                     is_salary_week: c.is_salary_week,
                                 })}
                                 className="text-xs px-3 py-1.5 rounded-md font-medium transition-colors"
-                                style={{ background: 'var(--ff-green)', color: 'white' }}
+                                style={{ background: c.status === 'partial' ? '#f59e0b' : 'var(--ff-green)', color: 'white' }}
                             >
-                                Log Income
+                                {c.status === 'partial' ? 'Log Top-up' : 'Log Income'}
                             </button>
                         ) : null}
                         <button
@@ -304,13 +269,15 @@ export function CashingSchedules() {
                 subtitle="Configure expected cashing rhythms and track overdue payments"
                 action={canEditApp('transport') && (
                     <div className="flex gap-2">
-                        <button
-                            className="flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium bg-white text-slate-700 border border-slate-200 hover:bg-slate-50 transition-colors"
-                            onClick={() => setShowParseModal(true)}
-                        >
-                            <Banknote size={16} />
-                            Parse SMS
-                        </button>
+                        <FeatureTooltip featureId="cashing_sms_parser" placement="bottom">
+                            <button
+                                className="flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium bg-white text-slate-700 border border-slate-200 hover:bg-slate-50 transition-colors cursor-pointer"
+                                onClick={() => setShowParseModal(true)}
+                            >
+                                <Banknote size={16} />
+                                Parse SMS
+                            </button>
+                        </FeatureTooltip>
                         <button
                             className="flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium"
                             style={{ background: 'var(--ff-accent)', color: 'white' }}
@@ -394,6 +361,108 @@ export function CashingSchedules() {
                 </div>
             )}
 
+            {/* Pending Driver Mispost Corrections */}
+            {canEditApp('transport') && pendingCorrections.length > 0 && (
+                <div className="mb-6 p-4 rounded-xl border border-amber-300 dark:border-amber-900/50"
+                    style={{ background: 'color-mix(in srgb, #f59e0b 8%, transparent)' }}>
+                    <div className="flex items-center gap-2 mb-3">
+                        <FeatureTooltip featureId="cashing_mispost_correction" badgePosition="inline">
+                            <p className="text-sm font-bold flex items-center gap-1.5 text-amber-600 dark:text-amber-400">
+                                <ShieldAlert size={16} />
+                                Pending Driver Mispost Corrections ({pendingCorrections.length})
+                            </p>
+                        </FeatureTooltip>
+                    </div>
+                    <div className="flex flex-col gap-3">
+                        {pendingCorrections.map(corr => {
+                            const cashing = cashings.find(c => c.id === corr.expected_cashing_id) || corr.expected_cashing;
+                            const reasonLabels: Record<string, string> = {
+                                wrong_reference: 'Mistyped Airtel Transaction ID',
+                                wrong_amount: 'Wrong Amount Entered',
+                                wrong_cashing: 'Wrong Cashing Week/Date',
+                                duplicate: 'Duplicate Entry',
+                                quick_edit: 'Quick Self-Correction',
+                                other: 'Other',
+                            };
+
+                            const handleApproveCorrection = async () => {
+                                if (!window.confirm(`Approve correction for ${corr.driver?.name}?\n\nNew Amount: ZMW ${Number(corr.proposed_amount_zmw).toFixed(2)}\nNew TID: ${corr.proposed_reference}`)) return;
+                                const res = await adminResolve(corr.id, 'approve');
+                                if (!res.success) {
+                                    alert('Failed to approve: ' + res.error);
+                                } else {
+                                    refetch();
+                                    refetchOverdue();
+                                    refetchCorrections();
+                                }
+                            };
+
+                            const handleRejectCorrection = async () => {
+                                const notes = window.prompt('Enter reason for rejection (optional):');
+                                if (notes === null) return;
+                                const res = await adminResolve(corr.id, 'reject', notes);
+                                if (!res.success) {
+                                    alert('Failed to reject: ' + res.error);
+                                } else {
+                                    refetch();
+                                    refetchOverdue();
+                                    refetchCorrections();
+                                }
+                            };
+
+                            return (
+                                <div key={corr.id} className="flex flex-col md:flex-row md:items-center justify-between gap-3 p-3.5 rounded-lg"
+                                    style={{ background: 'var(--ff-surface)', border: '1px solid var(--ff-border)' }}>
+                                    <div className="text-xs leading-relaxed" style={{ color: 'var(--ff-text-primary)' }}>
+                                        <div className="flex items-center gap-2 flex-wrap">
+                                            <p className="font-semibold text-sm">
+                                                {corr.driver?.name} ({corr.driver?.vehicle?.plate ?? 'Vehicle'})
+                                            </p>
+                                            <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-amber-500/10 text-amber-600 dark:text-amber-400">
+                                                {reasonLabels[corr.reason_code] || corr.reason_code}
+                                            </span>
+                                        </div>
+                                        <p className="mt-1" style={{ color: 'var(--ff-text-muted)' }}>
+                                            Week {cashing?.week_number ?? '—'} · Expected {cashing?.expected_date ?? '—'}
+                                        </p>
+
+                                        {/* Diff Comparison */}
+                                        <div className="mt-2 grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                                            <div className="p-2 rounded bg-red-50/50 dark:bg-red-950/20 border border-red-200 dark:border-red-900/30">
+                                                <span className="text-[10px] font-bold uppercase text-red-600 block mb-0.5">Original Entry</span>
+                                                <span className="text-slate-700 dark:text-slate-300">Amount: <strong>ZMW {Number(corr.original_amount_zmw).toFixed(2)}</strong></span><br />
+                                                <span className="text-slate-500 font-mono text-[11px]">TID: {corr.original_reference || 'None'}</span>
+                                            </div>
+                                            <div className="p-2 rounded bg-green-50/50 dark:bg-green-950/20 border border-green-200 dark:border-green-900/30">
+                                                <span className="text-[10px] font-bold uppercase text-green-600 block mb-0.5">Proposed Correction</span>
+                                                <span className="text-slate-700 dark:text-slate-300">Amount: <strong>ZMW {Number(corr.proposed_amount_zmw).toFixed(2)}</strong></span><br />
+                                                <span className="text-slate-800 dark:text-slate-200 font-mono font-bold text-[11px]">TID: {corr.proposed_reference}</span>
+                                            </div>
+                                        </div>
+
+                                        {corr.driver_notes && (
+                                            <p className="mt-2 italic text-slate-500 text-[11px]">
+                                                Driver Note: "{corr.driver_notes}"
+                                            </p>
+                                        )}
+                                    </div>
+
+                                    <div className="flex gap-2 flex-shrink-0 self-end md:self-center">
+                                        <button onClick={handleRejectCorrection} className="px-3 py-1.5 rounded text-xs font-semibold border border-red-200 hover:bg-red-50 text-red-600 dark:border-red-900/30 dark:hover:bg-red-950/20 cursor-pointer">
+                                            Reject
+                                        </button>
+                                        <button onClick={handleApproveCorrection} className="px-3.5 py-1.5 rounded text-xs font-semibold text-white cursor-pointer shadow-sm"
+                                            style={{ background: 'var(--ff-green, #22c55e)' }}>
+                                            Approve & Update
+                                        </button>
+                                    </div>
+                                </div>
+                            );
+                        })}
+                    </div>
+                </div>
+            )}
+
             {/* Overdue alert */}
             {!overdueLoading && overdue.length > 0 && (
                 <div className="mb-6 p-4 rounded-xl"
@@ -416,20 +485,6 @@ export function CashingSchedules() {
                                 {overdueExpanded ? 'Hide Details' : 'Show Details'}
                             </button>
                         </div>
-                        {canEditApp('transport') && (
-                            <button
-                                onClick={handleClearOverdue}
-                                disabled={clearingOverdue}
-                                className="text-xs px-3 py-1 rounded font-semibold transition-colors border cursor-pointer"
-                                style={{
-                                    borderColor: '#f59e0b50',
-                                    color: '#f59e0b',
-                                    background: 'transparent'
-                                }}
-                            >
-                                {clearingOverdue ? 'Clearing…' : 'Clear All Reminders'}
-                            </button>
-                        )}
                     </div>
                     {overdueExpanded && (
                         <div className="space-y-2 mt-3 max-h-[280px] overflow-y-auto pr-1" style={{ scrollbarWidth: 'thin' }}>
@@ -552,10 +607,11 @@ export function CashingSchedules() {
                         ))}
                     </select>
 
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
                         {[
                             { label: 'Collected', value: monthCounts.collected, color: '#22c55e' },
-                            { label: 'Pending', value: monthCounts.pending, color: '#f59e0b' },
+                            { label: 'Pending', value: monthCounts.pending, color: '#3b82f6' },
+                            { label: 'Partial', value: monthCounts.partial, color: '#f59e0b' },
                             { label: 'Missed', value: monthCounts.missed, color: '#ef4444' },
                             { label: 'Deferred', value: monthCounts.deferred, color: '#a855f7' },
                         ].map(s => (
@@ -606,7 +662,7 @@ export function CashingSchedules() {
                                 if (!date) return <div key={idx} />;
                                 const events = dayEvents.get(date) ?? [];
                                 const dayNum = Number(date.slice(-2));
-                                const todayIso = new Date().toISOString().slice(0, 10);
+                                const todayIso = todayLocal();
                                 const isToday = date === todayIso;
                                 const isSelected = date === selectedDay;
                                 const visible = events.slice(0, 4);
@@ -644,8 +700,9 @@ export function CashingSchedules() {
 
                         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mt-4 text-[11px]" style={{ color: 'var(--ff-text-muted)' }}>
                             <span className="flex items-center gap-1.5"><span className="rounded-full" style={{ width: 6, height: 6, background: '#94a3b8' }} /> Upcoming</span>
-                            <span className="flex items-center gap-1.5"><span className="rounded-full" style={{ width: 6, height: 6, background: '#f59e0b' }} /> Overdue</span>
-                            <span className="flex items-center gap-1.5"><span className="rounded-full" style={{ width: 6, height: 6, background: '#ef4444' }} /> Missed</span>
+                            <span className="flex items-center gap-1.5"><span className="rounded-full" style={{ width: 6, height: 6, background: '#3b82f6' }} /> Due today</span>
+                            <span className="flex items-center gap-1.5"><span className="rounded-full" style={{ width: 6, height: 6, background: '#ef4444' }} /> Overdue / missed</span>
+                            <span className="flex items-center gap-1.5"><span className="rounded-full" style={{ width: 6, height: 6, background: '#f59e0b' }} /> Partial</span>
                             <span className="flex items-center gap-1.5"><span className="rounded-full" style={{ width: 6, height: 6, background: '#22c55e' }} /> Collected</span>
                             <span className="flex items-center gap-1.5"><span className="rounded-full ring-1 ring-amber-500" style={{ width: 6, height: 6, background: '#22c55e' }} /> Collected (Late)</span>
                             <span className="flex items-center gap-1.5"><span className="rounded-full" style={{ width: 6, height: 6, background: '#a855f7' }} /> Deferred</span>
@@ -715,7 +772,28 @@ export function CashingSchedules() {
                                             <RefreshCw size={14} style={{ color: 'var(--ff-text-muted)' }} />
                                         </div>
 
-                                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-3">
+                                        <div className="grid grid-cols-2 sm:grid-cols-6 gap-3 mt-3">
+                                            {(() => {
+                                                const owed = vehicleOwed(cashings.filter(c => c.vehicle_id === s.vehicle_id), todayLocal());
+                                                const hasDebt = owed.amount > 0;
+                                                return (
+                                                    <div className="text-center rounded-lg p-2"
+                                                        title={hasDebt ? `${owed.missed} missed, ${owed.partial} part-paid week(s)` : 'Nothing owed'}
+                                                        style={{ background: hasDebt ? '#ef444415' : 'var(--ff-surface)' }}>
+                                                        <p className="text-xs" style={{ color: 'var(--ff-text-muted)' }}>Owed</p>
+                                                        <p className="text-xs font-semibold mt-0.5" style={{ color: hasDebt ? '#ef4444' : 'var(--ff-green)' }}>
+                                                            ZMW {owed.amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                                        </p>
+                                                    </div>
+                                                );
+                                            })()}
+                                            <div className="text-center rounded-lg p-2"
+                                                style={{ background: 'var(--ff-surface)' }}>
+                                                <p className="text-xs" style={{ color: 'var(--ff-text-muted)' }}>Target</p>
+                                                <p className="text-xs font-semibold mt-0.5" style={{ color: 'var(--ff-green)' }}>
+                                                    {s.target_amount_zmw != null && s.target_amount_zmw > 0 ? `ZMW ${Number(s.target_amount_zmw).toLocaleString()}` : 'Flexible'}
+                                                </p>
+                                            </div>
                                             <div className="text-center rounded-lg p-2"
                                                 style={{ background: 'var(--ff-surface)' }}>
                                                 <p className="text-xs" style={{ color: 'var(--ff-text-muted)' }}>Anchor</p>
@@ -776,7 +854,7 @@ export function CashingSchedules() {
                                                     );
                                                 }
 
-                                                const today = new Date().toISOString().slice(0, 10);
+                                                const today = todayLocal();
 
                                                 return (
                                                     <div className="flex items-center justify-between relative px-2 py-1">
