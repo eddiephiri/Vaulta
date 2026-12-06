@@ -32,6 +32,11 @@ export const PasswordInput = React.forwardRef<HTMLInputElement, PasswordInputPro
                 <input
                     ref={ref}
                     type={showPassword ? 'text' : 'password'}
+                    // When shown as text, mobile keyboards would otherwise
+                    // capitalise or autocorrect the password.
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
                     disabled={disabled}
                     className={className}
                     style={{

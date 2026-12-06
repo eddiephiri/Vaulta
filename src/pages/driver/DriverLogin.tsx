@@ -33,7 +33,13 @@ export function DriverLogin() {
         setLoading(true);
         const { error: authErr } = await signIn(email, password);
         setLoading(false);
-        if (authErr) setError('Incorrect phone number or password.');
+        if (authErr) {
+            // Only a credentials mismatch gets the generic message; anything else
+            // (rate limit, network, disabled account) is shown as-is.
+            const code = (authErr as { code?: string }).code;
+            const isBadCredentials = code === 'invalid_credentials' || /invalid login credentials/i.test(authErr.message);
+            setError(isBadCredentials ? 'Incorrect phone number or password.' : authErr.message);
+        }
     };
 
     return (
