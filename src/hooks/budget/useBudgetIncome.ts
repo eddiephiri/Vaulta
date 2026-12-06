@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '../../lib/supabase';
+import { useWorkspace } from '../../contexts/WorkspaceContext';
 import type { BudgetIncomeRecord } from '../../types';
 
 function startOf(unit: 'day' | 'week' | 'month'): string {
@@ -21,17 +22,21 @@ interface UseBudgetIncomeReturn {
 }
 
 export function useBudgetIncome(): UseBudgetIncomeReturn {
+    const { activeWorkspaceId } = useWorkspace();
     const [records, setRecords] = useState<BudgetIncomeRecord[]>([]);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
 
     const fetchRecords = useCallback(async () => {
+        // Only the selected workspace — RLS alone returns every workspace you belong to.
+        if (!activeWorkspaceId) { setRecords([]); setLoading(false); return; }
         setLoading(true);
         setError(null);
 
         const { data, error: supaErr } = await supabase
             .from('transactions')
             .select('*')
+            .eq('workspace_id', activeWorkspaceId)
             .eq('type', 'income')
             .eq('app_id', 'budget')
             .order('date', { ascending: false });
@@ -42,7 +47,7 @@ export function useBudgetIncome(): UseBudgetIncomeReturn {
             setRecords((data ?? []) as BudgetIncomeRecord[]);
         }
         setLoading(false);
-    }, []);
+    }, [activeWorkspaceId]);
 
     useEffect(() => { fetchRecords(); }, [fetchRecords]);
 

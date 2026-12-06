@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '../lib/supabase';
+import { useWorkspace } from '../contexts/WorkspaceContext';
 import type { ServiceRecord } from '../types';
 
 interface UseServiceHistoryReturn {
@@ -10,17 +11,21 @@ interface UseServiceHistoryReturn {
 }
 
 export function useServiceHistory(vehicleId?: string): UseServiceHistoryReturn {
+    const { activeWorkspaceId } = useWorkspace();
     const [records, setRecords] = useState<ServiceRecord[]>([]);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
 
     const fetchRecords = useCallback(async () => {
+        // Only the selected workspace — RLS alone returns every workspace you belong to.
+        if (!activeWorkspaceId) { setRecords([]); setLoading(false); return; }
         setLoading(true);
         setError(null);
 
         let query = supabase
             .from('service_history')
             .select('*, vehicle:vehicles(id, plate, make, model)')
+            .eq('workspace_id', activeWorkspaceId)
             .order('date', { ascending: false });
 
         if (vehicleId) query = query.eq('vehicle_id', vehicleId);
@@ -33,7 +38,7 @@ export function useServiceHistory(vehicleId?: string): UseServiceHistoryReturn {
             setRecords(data ?? []);
         }
         setLoading(false);
-    }, [vehicleId]);
+    }, [vehicleId, activeWorkspaceId]);
 
     useEffect(() => { fetchRecords(); }, [fetchRecords]);
 

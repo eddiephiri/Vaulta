@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '../../lib/supabase';
+import { useWorkspace } from '../../contexts/WorkspaceContext';
 import type { BudgetSheet, BudgetSheetItem, BudgetSheetWithTotals, BudgetSheetStatus } from '../../types';
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
@@ -75,11 +76,14 @@ export interface UseBudgetSheetsReturn {
 // ─── Hook ─────────────────────────────────────────────────────────────────────
 
 export function useBudgetSheets(): UseBudgetSheetsReturn {
+    const { activeWorkspaceId } = useWorkspace();
     const [sheets, setSheets] = useState<BudgetSheetWithTotals[]>([]);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
 
     const fetchAll = useCallback(async () => {
+        // Only the selected workspace — RLS alone returns every workspace you belong to.
+        if (!activeWorkspaceId) { setSheets([]); setLoading(false); return; }
         setLoading(true);
         setError(null);
 
@@ -87,10 +91,12 @@ export function useBudgetSheets(): UseBudgetSheetsReturn {
             supabase
                 .from('budget_sheets')
                 .select('*')
+                .eq('workspace_id', activeWorkspaceId)
                 .order('created_at', { ascending: false }),
             supabase
                 .from('budget_sheet_items')
                 .select('*')
+                .eq('workspace_id', activeWorkspaceId)
                 .order('sort_order', { ascending: true }),
         ]);
 
@@ -102,7 +108,7 @@ export function useBudgetSheets(): UseBudgetSheetsReturn {
 
         setSheets(rawSheets.map(s => attachTotals(s, rawItems)));
         setLoading(false);
-    }, []);
+    }, [activeWorkspaceId]);
 
     useEffect(() => { fetchAll(); }, [fetchAll]);
 

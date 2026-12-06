@@ -1,6 +1,7 @@
 import { localDate } from '../lib/dates';
 import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '../lib/supabase';
+import { useWorkspace } from '../contexts/WorkspaceContext';
 import type { ExpenseRecord } from '../types';
 
 interface UseExpensesReturn {
@@ -28,17 +29,21 @@ function startOf(unit: 'day' | 'week' | 'month'): string {
 }
 
 export function useExpenses(vehicleId?: string): UseExpensesReturn {
+    const { activeWorkspaceId } = useWorkspace();
     const [records, setRecords] = useState<ExpenseRecord[]>([]);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
 
     const fetchRecords = useCallback(async () => {
+        // Only the selected workspace — RLS alone returns every workspace you belong to.
+        if (!activeWorkspaceId) { setRecords([]); setLoading(false); return; }
         setLoading(true);
         setError(null);
 
         let query = supabase
             .from('transactions')
             .select('*')
+            .eq('workspace_id', activeWorkspaceId)
             .eq('type', 'expense')
             .eq('app_id', 'transport')
             .order('date', { ascending: false });
@@ -50,7 +55,7 @@ export function useExpenses(vehicleId?: string): UseExpensesReturn {
         if (supaErr) {
             setError(supaErr.message);
         } else if (data) {
-            const { data: vData } = await supabase.from('vehicles').select('id, plate, make, model');
+            const { data: vData } = await supabase.from('vehicles').select('id, plate, make, model').eq('workspace_id', activeWorkspaceId);
             const vMap = new Map(vData?.map(v => [v.id, v]) ?? []);
             
             const mapped = data.map(record => ({
@@ -63,7 +68,7 @@ export function useExpenses(vehicleId?: string): UseExpensesReturn {
             setRecords([]);
         }
         setLoading(false);
-    }, [vehicleId]);
+    }, [vehicleId, activeWorkspaceId]);
 
     useEffect(() => { fetchRecords(); }, [fetchRecords]);
 

@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '../lib/supabase';
+import { useWorkspace } from '../contexts/WorkspaceContext';
 import type { LicenseRecord } from '../types';
 
 interface UseLicensingReturn {
@@ -11,17 +12,21 @@ interface UseLicensingReturn {
 }
 
 export function useLicensing(vehicleId?: string): UseLicensingReturn {
+    const { activeWorkspaceId } = useWorkspace();
     const [records, setRecords] = useState<LicenseRecord[]>([]);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
 
     const fetchRecords = useCallback(async () => {
+        // Only the selected workspace — RLS alone returns every workspace you belong to.
+        if (!activeWorkspaceId) { setRecords([]); setLoading(false); return; }
         setLoading(true);
         setError(null);
 
         let query = supabase
             .from('licensing')
             .select('*, vehicle:vehicles(id, plate, make, model)')
+            .eq('workspace_id', activeWorkspaceId)
             .order('expiry_date', { ascending: true });
 
         if (vehicleId) query = query.eq('vehicle_id', vehicleId);
@@ -34,7 +39,7 @@ export function useLicensing(vehicleId?: string): UseLicensingReturn {
             setRecords(data ?? []);
         }
         setLoading(false);
-    }, [vehicleId]);
+    }, [vehicleId, activeWorkspaceId]);
 
     useEffect(() => { fetchRecords(); }, [fetchRecords]);
 

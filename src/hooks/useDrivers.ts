@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '../lib/supabase';
+import { useWorkspace } from '../contexts/WorkspaceContext';
 import type { Driver } from '../types';
 
 interface UseDriversReturn {
@@ -10,17 +11,21 @@ interface UseDriversReturn {
 }
 
 export function useDrivers(activeOnly = false): UseDriversReturn {
+    const { activeWorkspaceId } = useWorkspace();
     const [drivers, setDrivers] = useState<Driver[]>([]);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
 
     const fetchDrivers = useCallback(async () => {
+        // Only the selected workspace — RLS alone returns every workspace you belong to.
+        if (!activeWorkspaceId) { setDrivers([]); setLoading(false); return; }
         setLoading(true);
         setError(null);
 
         let query = supabase
             .from('drivers')
             .select('*, vehicle:vehicles(id, plate, make, model)')
+            .eq('workspace_id', activeWorkspaceId)
             .order('name', { ascending: true });
 
         if (activeOnly) query = query.eq('active', true);
@@ -33,7 +38,7 @@ export function useDrivers(activeOnly = false): UseDriversReturn {
             setDrivers(data ?? []);
         }
         setLoading(false);
-    }, [activeOnly]);
+    }, [activeOnly, activeWorkspaceId]);
 
     useEffect(() => { fetchDrivers(); }, [fetchDrivers]);
 
