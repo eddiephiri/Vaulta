@@ -31,19 +31,17 @@
 --    their workspace (drivers: their own); all swap writes go through the RPCs.
 --    driver_advances is no longer open to every signed-in user.
 --
--- Run AFTER: swap_requests.sql, loans_and_swaps.sql,
---            20261206_cashing_number_fixes.sql, 20261025_activity_log.sql,
---            20260809120000_vehicle_inactive_cascade_cashings.sql
+-- Run AFTER 20261019_cashing_targets_and_arrears.sql. Picks up the activity
+-- log (20261025) and vehicle deactivation trigger (20260809) if present.
+-- Creates driver_swap_requests and driver_advances itself when
+-- swap_requests.sql / loans_and_swaps.sql were never run; don't run those
+-- older files, as they open the tables to every signed-in user.
 -- Safe to re-run.
 -- =============================================================================
 
 -- ─── 0. Prerequisites ────────────────────────────────────────────────────────
 DO $$
 BEGIN
-    IF to_regclass('public.driver_swap_requests') IS NULL
-       OR to_regclass('public.driver_advances') IS NULL THEN
-        RAISE EXCEPTION 'Run swap_requests.sql and loans_and_swaps.sql first.';
-    END IF;
     IF NOT EXISTS (
         SELECT 1 FROM information_schema.columns
         WHERE table_schema = 'public' AND table_name = 'expected_cashings'
@@ -52,6 +50,40 @@ BEGIN
         RAISE EXCEPTION 'Run 20261019_cashing_targets_and_arrears.sql first.';
     END IF;
 END $$;
+
+-- ─── 0b. Tables from swap_requests.sql / loans_and_swaps.sql, if missing ─────
+-- Same columns as those files. Access rules are set in section 6.
+CREATE TABLE IF NOT EXISTS public.driver_advances (
+    id                     uuid         PRIMARY KEY DEFAULT gen_random_uuid(),
+    workspace_id           uuid         NOT NULL,
+    driver_id              uuid         NOT NULL REFERENCES public.drivers(id) ON DELETE CASCADE,
+    amount_zmw             numeric      NOT NULL CHECK (amount_zmw > 0),
+    issued_date            date         NOT NULL DEFAULT CURRENT_DATE,
+    repayment_type         text         NOT NULL DEFAULT 'salary_deduction'
+                                            CHECK (repayment_type IN ('salary_deduction', 'cash', 'other')),
+    deduction_per_week_zmw numeric      NOT NULL DEFAULT 0 CHECK (deduction_per_week_zmw >= 0),
+    remaining_balance_zmw  numeric      NOT NULL DEFAULT 0 CHECK (remaining_balance_zmw >= 0),
+    status                 text         NOT NULL DEFAULT 'active'
+                                            CHECK (status IN ('active', 'repaid', 'cancelled')),
+    notes                  text,
+    created_at             timestamptz  NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS public.driver_swap_requests (
+    id              uuid         PRIMARY KEY DEFAULT gen_random_uuid(),
+    workspace_id    uuid         NOT NULL,
+    driver_id       uuid         NOT NULL REFERENCES public.drivers(id) ON DELETE CASCADE,
+    cashing_id_1    uuid         NOT NULL REFERENCES public.expected_cashings(id) ON DELETE CASCADE,
+    cashing_id_2    uuid         NOT NULL REFERENCES public.expected_cashings(id) ON DELETE CASCADE,
+    status          text         NOT NULL DEFAULT 'pending'
+                                     CHECK (status IN ('pending', 'approved', 'rejected')),
+    reason          text,
+    rejection_notes text,
+    created_at      timestamptz  NOT NULL DEFAULT now()
+);
+
+ALTER TABLE public.driver_advances      ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.driver_swap_requests ENABLE ROW LEVEL SECURITY;
 
 -- ─── 1. Swap ledger ──────────────────────────────────────────────────────────
 -- "salary" = the week that BECAME the salary week (was a cashing week).
@@ -636,7 +668,10 @@ DROP POLICY IF EXISTS "Workspace members view swap requests"             ON publ
 CREATE POLICY "Workspace members view swap requests"
     ON public.driver_swap_requests FOR SELECT
     USING (public.has_app_access(workspace_id, 'transport'));
--- "Drivers view own requests" (from swap_requests.sql) stays.
+DROP POLICY IF EXISTS "Drivers view own requests" ON public.driver_swap_requests;
+CREATE POLICY "Drivers view own requests"
+    ON public.driver_swap_requests FOR SELECT
+    USING (driver_id IN (SELECT id FROM public.drivers WHERE user_id = auth.uid()));
 
 ALTER TABLE public.week_swaps ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "Workspace members view week swaps" ON public.week_swaps;
@@ -667,7 +702,10 @@ CREATE POLICY "Workspace editors update driver advances"
 CREATE POLICY "Workspace editors delete driver advances"
     ON public.driver_advances FOR DELETE
     USING (public.has_app_write_access(workspace_id, 'transport'));
--- "Drivers view own advances" (from loans_and_swaps.sql) stays.
+DROP POLICY IF EXISTS "Drivers view own advances" ON public.driver_advances;
+CREATE POLICY "Drivers view own advances"
+    ON public.driver_advances FOR SELECT
+    USING (driver_id IN (SELECT id FROM public.drivers WHERE user_id = auth.uid()));
 
 GRANT SELECT ON public.week_swaps TO authenticated;
 
