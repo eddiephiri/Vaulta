@@ -215,6 +215,13 @@ export function CashingSchedules() {
                                 <Banknote size={10} /> Salary
                             </span>
                         )}
+                        {c.swap_id && (
+                            <span className="px-1.5 py-0.5 rounded text-xs flex items-center gap-1"
+                                style={{ background: '#f59e0b20', color: '#f59e0b' }}
+                                title={c.is_salary_week ? 'Salary week moved here by a swap' : 'Was the salary week; cashed instead because of a swap'}>
+                                <ArrowLeftRight size={10} /> {c.is_salary_week ? 'Swapped in' : 'Payback week'}
+                            </span>
+                        )}
                     </div>
                     <p className="text-xs mt-1" style={{ color: 'var(--ff-text-muted)' }}>
                         Expected {c.expected_date} · Week {c.week_number}
@@ -304,9 +311,21 @@ export function CashingSchedules() {
                             const cashing2 = cashings.find(c => c.id === req.cashing_id_2);
 
                             const handleApprove = async () => {
-                                if (!window.confirm(`Approve request from ${req.driver?.name} to swap Week ${cashing1?.week_number} with Week ${cashing2?.week_number}?`)) return;
+                                const target = Number(cashing1?.target_amount_zmw ?? 0);
+                                if (!window.confirm(
+                                    `Approve ${req.driver?.name}'s swap?
+
+` +
+                                    `Week ${cashing1?.week_number} (${cashing1?.expected_date}) becomes the salary week.
+` +
+                                    `Week ${cashing2?.week_number} (${cashing2?.expected_date}) becomes a cashing week` +
+                                    (target > 0 ? ` with a target of ZMW ${target.toLocaleString()}.` : '.') +
+                                    `
+
+If they leave before then, that amount is recorded as money they owe.`
+                                )) return;
                                 const { error } = await supabase.rpc('approve_swap_request', { p_request_id: req.id });
-                                if (error) alert('Failed to approve: ' + error.message);
+                                if (error) { alert('Could not approve: ' + error.message); fetchSwapRequests(); }
                                 else {
                                     fetchSwapRequests();
                                     refetch();
@@ -913,7 +932,7 @@ export function CashingSchedules() {
                                                                     key={c.id}
                                                                     onClick={() => canEditApp('transport') && setResolvingCashing(c)}
                                                                     className={`flex flex-col items-center gap-1 z-10 relative group ${canEditApp('transport') ? 'cursor-pointer hover:scale-110' : 'cursor-help'} transition-transform`}
-                                                                    title={`${isSalary ? 'Salary Week • ' : ''}Expected ${c.expected_date} [${statusTooltip}]${canEditApp('transport') ? ' • Click to view/edit' : ''}`}
+                                                                    title={`${isSalary ? 'Salary Week • ' : ''}${c.swap_id ? 'Swapped • ' : ''}Expected ${c.expected_date} [${statusTooltip}]${canEditApp('transport') ? ' • Click to view/edit' : ''}`}
                                                                 >
                                                                     <div className="w-7 h-7 rounded-full flex items-center justify-center font-bold text-[11px] border-2 shadow-sm transition-transform relative"
                                                                         style={{
@@ -925,6 +944,12 @@ export function CashingSchedules() {
                                                                         {isSalary && (
                                                                             <span className="absolute -top-2 -right-1.5 bg-purple-600 text-white rounded-full p-0.5 shadow-sm">
                                                                                 <Banknote size={8} />
+                                                                            </span>
+                                                                        )}
+                                                                        {c.swap_id && (
+                                                                            <span className="absolute -bottom-1 -left-1.5 bg-amber-500 text-white rounded-full p-0.5 shadow-sm"
+                                                                                title={isSalary ? 'Salary week moved here by a swap' : 'Payback week: was the salary week before a swap'}>
+                                                                                <ArrowLeftRight size={8} />
                                                                             </span>
                                                                         )}
                                                                         {isLateDriver && (

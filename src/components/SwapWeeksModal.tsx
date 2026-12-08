@@ -1,8 +1,9 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo, useCallback } from 'react';
 import type { FormEvent } from 'react';
-import { X, ArrowLeftRight, Loader2 } from 'lucide-react';
+import { X, ArrowLeftRight, Loader2, AlertTriangle, Undo2 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
-import type { ExpectedCashing } from '../types';
+import { todayLocal } from '../lib/dates';
+import type { ExpectedCashing, WeekSwap } from '../types';
 
 interface SwapWeeksModalProps {
     open: boolean;
@@ -12,70 +13,78 @@ interface SwapWeeksModalProps {
     vehiclePlate: string;
 }
 
-const INPUT_STYLE = {
-    background: 'var(--ff-surface)',
-    color: 'var(--ff-text-primary)',
-    border: '1px solid var(--ff-border)',
-    borderRadius: 8,
-    padding: '8px 12px',
-    fontSize: 14,
-    width: '100%',
-    outline: 'none',
-    boxSizing: 'border-box',
-} as const;
+const INPUT = 'w-full rounded-lg px-3 py-2 text-sm outline-none';
+const INPUT_STYLE = { background: 'var(--ff-surface)', border: '1px solid var(--ff-border)', color: 'var(--ff-text-primary)' };
+const MUTED = { color: 'var(--ff-text-muted)' };
 
-const LABEL_STYLE = {
-    display: 'block',
-    fontSize: 12,
-    color: 'var(--ff-text-muted)',
-    marginBottom: 4,
-} as const;
+const fmtDate = (d: string) =>
+    new Date(d).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
+const zmw = (n: number) => `ZMW ${Number(n).toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
 
+/** Days between two yyyy-mm-dd dates. */
+const daysBetween = (a: string, b: string) => Math.round((Date.parse(b) - Date.parse(a)) / 86_400_000);
+
+/**
+ * Record a salary-week swap on the driver's behalf (e.g. they phoned in), or
+ * undo an open one. Every rule is enforced by the admin_swap_weeks RPC; this
+ * screen only narrows the choices and explains the effect.
+ */
 export function SwapWeeksModal({ open, onClose, onSuccess, vehicleId, vehiclePlate }: SwapWeeksModalProps) {
-    const [cashings, setCashings] = useState<ExpectedCashing[]>([]);
+    const [weeks, setWeeks] = useState<ExpectedCashing[]>([]);
+    const [activeSwaps, setActiveSwaps] = useState<WeekSwap[]>([]);
+    const [driverName, setDriverName] = useState<string | null>(null);
+    const [cycleWeeks, setCycleWeeks] = useState(4);
     const [loading, setLoading] = useState(true);
-    const [id1, setId1] = useState('');
-    const [id2, setId2] = useState('');
+    const [cashingId, setCashingId] = useState('');
+    const [salaryId, setSalaryId] = useState('');
+    const [reason, setReason] = useState('');
     const [submitting, setSubmitting] = useState(false);
     const [error, setError] = useState<string | null>(null);
 
-    useEffect(() => {
-        if (!open || !vehicleId) return;
-        
-        let isMounted = true;
+    const load = useCallback(async () => {
         setLoading(true);
         setError(null);
-        setId1('');
-        setId2('');
+        // A cashing week can be swapped up to a week after it was due.
+        const from = new Date(Date.parse(todayLocal()) - 7 * 86_400_000).toISOString().slice(0, 10);
 
-        const fetchUpcoming = async () => {
-            // Fetch upcoming cashings (limit to 12 weeks/cycle weeks)
-            const { data, error: err } = await supabase
-                .from('expected_cashings')
-                .select('*')
-                .eq('vehicle_id', vehicleId)
-                .order('expected_date', { ascending: true })
-                .limit(12);
+        const [wkRes, swapRes, drvRes, schedRes] = await Promise.all([
+            supabase.from('expected_cashings').select('*')
+                .eq('vehicle_id', vehicleId).eq('status', 'pending')
+                .gte('expected_date', from)
+                .order('expected_date', { ascending: true }).limit(12),
+            supabase.from('week_swaps').select('*')
+                .eq('vehicle_id', vehicleId).eq('status', 'active')
+                .order('created_at', { ascending: false }),
+            supabase.from('drivers').select('name')
+                .eq('vehicle_id', vehicleId).eq('active', true).maybeSingle(),
+            supabase.from('cashing_schedules').select('cycle_weeks')
+                .eq('vehicle_id', vehicleId).eq('active', true)
+                .order('created_at', { ascending: false }).limit(1).maybeSingle(),
+        ]);
 
-            if (isMounted) {
-                setLoading(false);
-                if (err) {
-                    setError(err.message);
-                } else if (data) {
-                    setCashings(data as ExpectedCashing[]);
-                    
-                    // Pre-select the current salary week as first, and another week as second
-                    const salaryWk = data.find(c => c.is_salary_week);
-                    const nonSalaryWk = data.find(c => !c.is_salary_week && c.status === 'pending');
-                    if (salaryWk) setId1(salaryWk.id);
-                    if (nonSalaryWk) setId2(nonSalaryWk.id);
-                }
-            }
-        };
+        const err = wkRes.error ?? swapRes.error ?? drvRes.error ?? schedRes.error;
+        if (err) setError(err.message);
+        const rows = (wkRes.data ?? []) as ExpectedCashing[];
+        setWeeks(rows);
+        setActiveSwaps((swapRes.data ?? []) as WeekSwap[]);
+        setDriverName(drvRes.data?.name ?? null);
+        setCycleWeeks(schedRes.data?.cycle_weeks ?? 4);
 
-        fetchUpcoming();
-        return () => { isMounted = false; };
-    }, [open, vehicleId]);
+        // Pre-select the earliest open cashing week and the salary week of its cycle.
+        const free = rows.filter(c => !c.swap_id);
+        const firstCashing = free.find(c => !c.is_salary_week);
+        const sameCycleSalary = firstCashing && free.find(c => c.is_salary_week
+            && Math.abs(daysBetween(firstCashing.expected_date, c.expected_date)) < (schedRes.data?.cycle_weeks ?? 4) * 7);
+        setCashingId(firstCashing?.id ?? '');
+        setSalaryId(sameCycleSalary?.id ?? free.find(c => c.is_salary_week)?.id ?? '');
+        setLoading(false);
+    }, [vehicleId]);
+
+    useEffect(() => {
+        if (!open || !vehicleId) return;
+        setReason('');
+        load();
+    }, [open, vehicleId, load]);
 
     useEffect(() => {
         const handler = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
@@ -83,135 +92,148 @@ export function SwapWeeksModal({ open, onClose, onSuccess, vehicleId, vehiclePla
         return () => window.removeEventListener('keydown', handler);
     }, [onClose]);
 
+    const cashingOptions = useMemo(() => weeks.filter(c => !c.is_salary_week && !c.swap_id), [weeks]);
+    const salaryOptions = useMemo(() => weeks.filter(c => c.is_salary_week && !c.swap_id && c.expected_date >= todayLocal()), [weeks]);
+    const cashing = weeks.find(c => c.id === cashingId);
+    const salary = weeks.find(c => c.id === salaryId);
+
     if (!open) return null;
 
     const handleSubmit = async (e: FormEvent) => {
         e.preventDefault();
         setError(null);
-
-        if (!id1 || !id2) {
-            setError('Please select two weeks to swap.');
-            return;
-        }
-
-        if (id1 === id2) {
-            setError('Cannot swap a week with itself. Please select two different weeks.');
-            return;
-        }
-
-        const wk1 = cashings.find(c => c.id === id1);
-        const wk2 = cashings.find(c => c.id === id2);
-
-        if (wk1 && wk2 && wk1.is_salary_week === wk2.is_salary_week) {
-            setError('At least one of the selected weeks must be a Salary Week, and the other must be a Cashing Week to perform a swap.');
-            return;
-        }
+        if (!cashing || !salary) return setError('Pick the week the driver takes as salary and the salary week it replaces.');
+        if (reason.trim().length < 3) return setError('Enter the reason for the swap, e.g. how the driver asked for it.');
 
         setSubmitting(true);
-
-        const { error: rpcErr } = await supabase.rpc('swap_cashing_weeks', {
-            p_cashing_id_1: id1,
-            p_cashing_id_2: id2,
+        const { error: rpcErr } = await supabase.rpc('admin_swap_weeks', {
+            p_cashing_id_1: cashing.id,
+            p_cashing_id_2: salary.id,
+            p_reason: reason.trim(),
         });
-
         setSubmitting(false);
-
-        if (rpcErr) {
-            setError(rpcErr.message);
-            return;
-        }
+        if (rpcErr) return setError(rpcErr.message);
 
         onSuccess();
         onClose();
     };
 
-    const fmt = (c: ExpectedCashing) => {
-        const dateStr = new Date(c.expected_date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
-        return `Week ${c.week_number} (${dateStr}) — ${c.is_salary_week ? '💼 Salary Week' : '🪙 Cashing Week'} [${c.status}]`;
+    const handleUndo = async (s: WeekSwap) => {
+        const why = window.prompt(`Undo the swap of Week ${s.salary_week_number} and Week ${s.payback_week_number}? Enter the reason:`);
+        if (why === null) return;
+        if (why.trim().length < 3) { setError('Enter the reason for undoing the swap.'); return; }
+        const { error: rpcErr } = await supabase.rpc('cancel_week_swap', { p_swap_id: s.id, p_reason: why.trim() });
+        if (rpcErr) { setError(rpcErr.message); return; }
+        onSuccess();
+        load();
     };
 
+    const fmtOption = (c: ExpectedCashing) => `Week ${c.week_number} — ${fmtDate(c.expected_date)}${c.expected_date < todayLocal() ? ' (overdue)' : ''}`;
+    const early = cashing && salary && cashing.expected_date < salary.expected_date;
+    const target = Number(cashing?.target_amount_zmw ?? 0);
+
     return (
-        <div onClick={onClose} style={{
-            position: 'fixed', inset: 0, zIndex: 50,
-            background: 'rgba(0,0,0,0.6)',
-            display: 'flex', alignItems: 'center', justifyContent: 'center',
-            padding: 16,
-        }}>
-            <div onClick={e => e.stopPropagation()} style={{
-                background: 'var(--ff-surface)',
-                border: '1px solid var(--ff-border)',
-                borderRadius: 16, width: '100%', maxWidth: 'min(440px, 95vw)', padding: '24px 20px',
-                boxShadow: '0 24px 60px rgba(0,0,0,0.5)',
-                maxHeight: '90vh', overflowY: 'auto',
-            }}>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 20 }}>
-                    <h2 style={{ fontSize: 18, fontWeight: 700, color: 'var(--ff-text-primary)' }}>
-                        Swap Salary & Cashing Weeks
-                    </h2>
-                    <button onClick={onClose} style={{ background: 'none', border: 'none', color: 'var(--ff-text-muted)', padding: 4 }}>
-                        <X size={20} />
-                    </button>
-                </div>
+        <div onClick={onClose} className="fixed inset-0 z-50 flex items-center justify-center p-4" style={{ background: 'rgba(0,0,0,0.6)' }}>
+            <div onClick={e => e.stopPropagation()} className="w-full max-w-[min(460px,95vw)] rounded-2xl p-6 relative max-h-[90vh] overflow-y-auto"
+                style={{ background: 'var(--ff-surface)', border: '1px solid var(--ff-border)' }}>
+                <button onClick={onClose} className="absolute top-4 right-4" style={MUTED} aria-label="Close"><X size={18} /></button>
+                <h2 className="text-lg font-bold mb-1 flex items-center gap-2" style={{ color: 'var(--ff-text-primary)' }}>
+                    <ArrowLeftRight size={18} /> Swap salary week
+                </h2>
+                <p className="text-xs mb-4" style={MUTED}>
+                    {vehiclePlate}{driverName ? ` · recorded for ${driverName}` : ''}
+                </p>
 
-                <div style={{ marginBottom: 16 }} className="p-3 bg-slate-50 dark:bg-slate-800/40 border border-slate-100 dark:border-slate-800 rounded-xl">
-                    <p style={{ fontSize: 13, color: 'var(--ff-text-muted)', marginBottom: 2 }}>Vehicle</p>
-                    <p style={{ fontSize: 14, fontWeight: 700, color: 'var(--ff-text-primary)' }}>{vehiclePlate}</p>
-                </div>
-
-                {error && (
-                    <div style={{ marginBottom: 16, padding: '10px 14px', borderRadius: 8, background: '#ef444420', color: '#ef4444', border: '1px solid #ef444440', fontSize: 13 }}>
-                        {error}
-                    </div>
-                )}
+                {error && <div className="mb-4 p-3 rounded-lg text-sm" style={{ background: '#ef444420', color: '#ef4444' }}>{error}</div>}
 
                 {loading ? (
                     <div className="flex flex-col items-center justify-center py-10 gap-2">
                         <Loader2 className="animate-spin" size={24} style={{ color: 'var(--ff-accent)' }} />
-                        <p className="text-xs" style={{ color: 'var(--ff-text-muted)' }}>Loading schedule weeks…</p>
+                        <p className="text-xs" style={MUTED}>Loading weeks…</p>
                     </div>
                 ) : (
-                    <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-                        <div>
-                            <label style={LABEL_STYLE}>Select First Week</label>
-                            <select style={INPUT_STYLE} value={id1} onChange={e => setId1(e.target.value)}>
-                                <option value="">— Select week —</option>
-                                {cashings.map(c => (
-                                    <option key={c.id} value={c.id}>{fmt(c)}</option>
+                    <div className="space-y-4">
+                        {activeSwaps.length > 0 && (
+                            <div className="space-y-2">
+                                <p className="text-xs font-bold uppercase tracking-wide" style={MUTED}>Open swap</p>
+                                {activeSwaps.map(s => (
+                                    <div key={s.id} className="p-3 rounded-lg text-xs flex items-start justify-between gap-3"
+                                        style={{ background: '#a855f710', border: '1px solid #a855f740', color: 'var(--ff-text-primary)' }}>
+                                        <div>
+                                            <p>
+                                                <strong>Week {s.salary_week_number}</strong> ({fmtDate(s.salary_date)}) is the salary week in place
+                                                of <strong>Week {s.payback_week_number}</strong> ({fmtDate(s.payback_date)}), which is cashed
+                                                at {zmw(s.payback_target_zmw)}.
+                                            </p>
+                                            <p className="mt-1" style={MUTED}>
+                                                {s.source === 'admin' ? 'Recorded by the office' : 'Requested by the driver'}
+                                                {s.reason ? ` · "${s.reason}"` : ''}
+                                            </p>
+                                        </div>
+                                        <button type="button" onClick={() => handleUndo(s)} title="Undo this swap"
+                                            className="shrink-0 flex items-center gap-1 px-2 py-1 rounded border text-xs cursor-pointer"
+                                            style={{ borderColor: 'var(--ff-border)', color: 'var(--ff-text-primary)' }}>
+                                            <Undo2 size={12} /> Undo
+                                        </button>
+                                    </div>
                                 ))}
-                            </select>
-                        </div>
+                                <p className="text-xs" style={MUTED}>Only one swap is allowed per {cycleWeeks}-week cycle.</p>
+                            </div>
+                        )}
 
-                        <div className="flex justify-center my-1 text-slate-400">
-                            <ArrowLeftRight size={18} />
-                        </div>
+                        {!driverName ? (
+                            <p className="text-sm" style={MUTED}>Assign a driver to {vehiclePlate} before recording a swap.</p>
+                        ) : cashingOptions.length === 0 || salaryOptions.length === 0 ? (
+                            <p className="text-sm" style={MUTED}>There are no open weeks left to swap in the coming cycle.</p>
+                        ) : (
+                            <form onSubmit={handleSubmit} className="space-y-4">
+                                <div>
+                                    <label className="block text-xs mb-1" style={MUTED}>Driver takes salary in</label>
+                                    <select className={INPUT} style={INPUT_STYLE} value={cashingId} onChange={e => setCashingId(e.target.value)}>
+                                        <option value="">— Pick a cashing week —</option>
+                                        {cashingOptions.map(c => <option key={c.id} value={c.id}>{fmtOption(c)}</option>)}
+                                    </select>
+                                </div>
+                                <div>
+                                    <label className="block text-xs mb-1" style={MUTED}>Instead of salary week</label>
+                                    <select className={INPUT} style={INPUT_STYLE} value={salaryId} onChange={e => setSalaryId(e.target.value)}>
+                                        <option value="">— Pick the salary week —</option>
+                                        {salaryOptions.map(c => <option key={c.id} value={c.id}>{fmtOption(c)}</option>)}
+                                    </select>
+                                </div>
 
-                        <div>
-                            <label style={LABEL_STYLE}>Select Second Week</label>
-                            <select style={INPUT_STYLE} value={id2} onChange={e => setId2(e.target.value)}>
-                                <option value="">— Select week —</option>
-                                {cashings.map(c => (
-                                    <option key={c.id} value={c.id}>{fmt(c)}</option>
-                                ))}
-                            </select>
-                        </div>
+                                {cashing && salary && (
+                                    <div className="flex items-start gap-2 p-3 rounded-lg text-xs"
+                                        style={{ background: early ? '#f59e0b15' : 'var(--ff-bg)', border: `1px solid ${early ? '#f59e0b40' : 'var(--ff-border)'}`, color: early ? '#f59e0b' : 'var(--ff-text-muted)' }}>
+                                        {early && <AlertTriangle size={14} className="mt-0.5 shrink-0" />}
+                                        <span>
+                                            {early ? 'Early salary: ' : 'Later salary: '}
+                                            {driverName} keeps the takings for Week {cashing.week_number} ({fmtDate(cashing.expected_date)}) and
+                                            cashes Week {salary.week_number} ({fmtDate(salary.expected_date)}) instead
+                                            {target > 0 ? `, target ${zmw(target)}` : ''}.
+                                            {early && ' If they leave before then, that amount is recorded as money they owe.'}
+                                        </span>
+                                    </div>
+                                )}
 
-                        <p className="text-xs" style={{ color: 'var(--ff-text-muted)', lineHeight: '1.4' }}>
-                            Swapping will trade the salary payouts and weekly cashing responsibilities between the two selected dates. Ensure at least one is currently designated as a Salary Week.
-                        </p>
+                                <div>
+                                    <label className="block text-xs mb-1" style={MUTED}>Reason *</label>
+                                    <textarea rows={2} className={INPUT} style={{ ...INPUT_STYLE, resize: 'none' }}
+                                        placeholder="e.g. Driver phoned on Monday: Airtel Money account blocked"
+                                        value={reason} onChange={e => setReason(e.target.value)} />
+                                </div>
 
-                        <div style={{ display: 'flex', gap: 10, marginTop: 12 }}>
-                            <button type="button" onClick={onClose} style={{
-                                flex: 1, padding: '10px 0', borderRadius: 8, fontSize: 14,
-                                background: 'var(--ff-surface)', color: 'var(--ff-text-muted)',
-                                border: '1px solid var(--ff-border)',
-                            }}>Cancel</button>
-                            <button type="submit" disabled={submitting} style={{
-                                flex: 1, padding: '10px 0', borderRadius: 8, fontSize: 14,
-                                fontWeight: 600, background: submitting ? '#334155' : 'var(--ff-accent)',
-                                color: 'white', border: 'none',
-                            }}>{submitting ? 'Swapping…' : 'Swap Weeks'}</button>
-                        </div>
-                    </form>
+                                <div className="flex gap-3 pt-1">
+                                    <button type="button" onClick={onClose} className="flex-1 py-2 rounded-lg text-sm font-medium"
+                                        style={{ border: '1px solid var(--ff-border)', color: 'var(--ff-text-muted)' }}>Cancel</button>
+                                    <button type="submit" disabled={submitting} className="flex-1 py-2 rounded-lg text-sm font-semibold"
+                                        style={{ background: 'var(--ff-accent)', color: 'white', opacity: submitting ? 0.7 : 1 }}>
+                                        {submitting ? 'Recording…' : 'Record swap'}
+                                    </button>
+                                </div>
+                            </form>
+                        )}
+                    </div>
                 )}
             </div>
         </div>

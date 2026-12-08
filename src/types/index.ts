@@ -161,7 +161,39 @@ export interface ExpectedCashing {
     transaction_id?: string | null;
     status: CashingStatus;
     notes?: string;
+    /** Set while the week is part of an open salary-week swap. */
+    swap_id?: string | null;
     created_at: string;
+}
+
+// ─── Salary-week swaps ────────────────────────────────────────────────────────
+// "salary" = the week that became the salary week; "payback" = the original
+// salary week, which the driver now cashes instead.
+
+export type WeekSwapStatus = 'active' | 'cancelled' | 'settled';
+
+export interface WeekSwap {
+    id: string;
+    workspace_id: string;
+    vehicle_id: string;
+    schedule_id?: string | null;
+    driver_id?: string | null;
+    request_id?: string | null;
+    source: 'driver' | 'admin';
+    salary_cashing_id?: string | null;
+    payback_cashing_id?: string | null;
+    salary_date: string;
+    salary_week_number: number;
+    payback_date: string;
+    payback_week_number: number;
+    payback_target_zmw: number;
+    reason?: string | null;
+    status: WeekSwapStatus;
+    advance_id?: string | null;
+    closing_note?: string | null;
+    created_by?: string | null;
+    created_at: string;
+    closed_at?: string | null;
 }
 
 export interface DriverArrearsSummary {
