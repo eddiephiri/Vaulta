@@ -1,6 +1,6 @@
 import { todayLocal } from '../../lib/dates';
 import { useState, useEffect, useMemo, useRef } from 'react';
-import { CalendarClock, Banknote, CheckCircle2, Clock, AlertTriangle, Calendar, CornerDownRight, MessageSquare, Phone, X, FileEdit } from 'lucide-react';
+import { CalendarClock, Banknote, CheckCircle2, Clock, AlertTriangle, Calendar, CornerDownRight, MessageSquare, Phone, X, FileEdit, ArrowLeftRight } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { useDriver } from '../../contexts/DriverContext';
 import { useDriverCashings } from '../../hooks/useDriverCashings';
@@ -8,7 +8,7 @@ import { EnableNotificationsButton } from '../../components/EnableNotificationsB
 import { OdometerReminderCard } from '../../components/OdometerReminderCard';
 import { ReportMispostModal } from '../../components/ReportMispostModal';
 import { FeatureTooltip } from '../../components/FeatureTooltip';
-import type { CashingStatus, ExpectedCashing } from '../../types';
+import type { CashingStatus, ExpectedCashing, WeekSwap } from '../../types';
 
 const STATUS_META: Record<CashingStatus, { label: string; color: string }> = {
     recorded: { label: 'On time', color: '#22c55e' },
@@ -34,6 +34,7 @@ export function DriverHome() {
     const [submittingSwap, setSubmittingSwap] = useState(false);
     const [swapError, setSwapError] = useState<string | null>(null);
     const [pendingRequests, setPendingRequests] = useState<any[]>([]);
+    const [activeSwaps, setActiveSwaps] = useState<WeekSwap[]>([]);
 
     // Log Cashing states
     const [loggingCashing, setLoggingCashing] = useState<ExpectedCashing | null>(null);
@@ -55,6 +56,15 @@ export function DriverHome() {
             .eq('driver_id', driver.id)
             .eq('status', 'pending');
         setPendingRequests(data ?? []);
+
+        const { data: swaps } = await supabase
+            .from('week_swaps')
+            .select('*')
+            .eq('driver_id', driver.id)
+            .eq('status', 'active')
+            .gte('payback_date', todayLocal())
+            .order('salary_date', { ascending: true });
+        setActiveSwaps((swaps ?? []) as WeekSwap[]);
     };
 
     const fetchPendingCorrections = async () => {
@@ -76,26 +86,15 @@ export function DriverHome() {
 
     const handleSubmitSwap = async () => {
         if (!driver || !swappingWeek) return;
-        
-        const salaryCashing = cycleCashings.find(c => c.is_salary_week);
-        if (!salaryCashing) {
-            setSwapError('No salary week found in current cycle.');
-            return;
-        }
 
         setSubmittingSwap(true);
         setSwapError(null);
 
-        const { error: supaErr } = await supabase
-            .from('driver_swap_requests')
-            .insert({
-                workspace_id: driver.workspace_id,
-                driver_id: driver.id,
-                cashing_id_1: swappingWeek.id,
-                cashing_id_2: salaryCashing.id,
-                reason: swapReason.trim() || null,
-                status: 'pending'
-            });
+        // The server picks this cycle's salary week and checks every swap rule.
+        const { error: supaErr } = await supabase.rpc('request_week_swap', {
+            p_cashing_id: swappingWeek.id,
+            p_reason: swapReason.trim() || null,
+        });
 
         setSubmittingSwap(false);
 
@@ -338,7 +337,9 @@ export function DriverHome() {
 
                                 // Check if this node is clickable for swap request:
                                 // Must be a future pending week and NOT currently a salary week.
-                                const isClickable = !isPast && !isSalary && c.status === 'pending';
+                                const lastWeek = new Date(Date.parse(today) - 7 * 86_400_000).toISOString().slice(0, 10);
+                                const isClickable = !isPast && !isSalary && c.status === 'pending'
+                                    && !c.swap_id && activeSwaps.length === 0 && c.expected_date >= lastWeek;
 
                                 const handleNodeClick = () => {
                                     if (!isClickable) return;
@@ -384,6 +385,14 @@ export function DriverHome() {
                                                 </div>
                                             )}
 
+                                            {/* Swapped week overlay */}
+                                            {c.swap_id && (
+                                                <div className="absolute -bottom-1 -left-1.5 bg-amber-500 text-white rounded-full p-0.5 shadow-sm"
+                                                    title={isSalary ? 'Salary week moved here by a swap' : 'You cash this week in place of your salary week'}>
+                                                    <ArrowLeftRight size={9} />
+                                                </div>
+                                            )}
+
                                             {/* Pending swap badge overlay */}
                                             {hasPendingSwap && (
                                                 <div className="absolute -bottom-1 -right-1.5 bg-amber-500 text-white rounded-full p-0.5 shadow-sm animate-pulse"
@@ -411,6 +420,24 @@ export function DriverHome() {
                                 ? '🎉 This is your salary/deduction week. Enjoy your payout!'
                                 : `Currently in Week ${current.week_number}. Salary week occurs in Week ${cycleCashings.find(c => c.is_salary_week)?.week_number ?? schedule.salary_week}.`}
                         </p>
+
+                        {/* Swaps in force, including ones the office recorded for the driver */}
+                        {activeSwaps.map(s => (
+                            <div key={s.id} className="mt-4 p-3 rounded-xl border text-xs" style={{ borderColor: '#a855f740', background: '#a855f710', color: 'var(--ff-text-primary)' }}>
+                                <p className="text-[10px] font-bold uppercase tracking-wider mb-1 flex items-center gap-1" style={{ color: '#a855f7' }}>
+                                    <ArrowLeftRight size={11} /> Salary week swapped{s.source === 'admin' ? ' by the office' : ''}
+                                </p>
+                                <p>
+                                    <strong>Week {s.salary_week_number}</strong> ({fmtDate(s.salary_date)}) is your salary week.
+                                    You cash <strong>Week {s.payback_week_number}</strong> ({fmtDate(s.payback_date)}) instead.
+                                </p>
+                                {s.source === 'admin' && (
+                                    <p className="mt-1 text-[11px]" style={{ color: 'var(--ff-text-muted)' }}>
+                                        If you didn't ask for this, contact your manager.
+                                    </p>
+                                )}
+                            </div>
+                        ))}
 
                         {/* Pending swap list for transparency */}
                         {pendingRequests.length > 0 && (
@@ -681,7 +708,7 @@ export function DriverHome() {
                                                 {fmtDate(c.expected_date)}
                                             </p>
                                             <p className="text-[11px]" style={{ color: 'var(--ff-text-muted)' }}>
-                                                Week {c.week_number} • {c.is_salary_week ? 'Salary Payout' : 'Regular Cashing'}
+                                                Week {c.week_number} • {c.is_salary_week ? 'Salary Payout' : 'Regular Cashing'}{c.swap_id ? ' (swapped)' : ''}
                                                 {c.status === 'partial' && c.shortfall_zmw != null && (
                                                     <span className="font-semibold ml-1.5" style={{ color: '#f59e0b' }}>
                                                         • Shortfall: ZMW {Number(c.shortfall_zmw).toLocaleString()}

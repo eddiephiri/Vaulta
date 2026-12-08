@@ -3,7 +3,7 @@ import { X, AlertTriangle, Check } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { useWorkspace } from '../contexts/WorkspaceContext';
 import { todayLocal } from '../lib/dates';
-import type { CashingSchedule, Driver, Vehicle } from '../types';
+import type { CashingSchedule, Driver, Vehicle, WeekSwap } from '../types';
 
 interface Props {
     open: boolean;
@@ -41,6 +41,8 @@ export function ReplaceDriverModal({ open, onClose, onSaved, vehicle, drivers, s
     const [saving, setSaving] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [doneDriver, setDoneDriver] = useState<Driver | null>(null);
+    const [openSwaps, setOpenSwaps] = useState<WeekSwap[]>([]);
+    const [settledCount, setSettledCount] = useState(0);
 
     const freeDrivers = useMemo(() => drivers.filter(d => d.active && !d.vehicle_id), [drivers]);
 
@@ -53,8 +55,18 @@ export function ReplaceDriverModal({ open, onClose, onSaved, vehicle, drivers, s
         setRestartCycle(true);
         setError(null);
         setDoneDriver(null);
+        setSettledCount(0);
+        setOpenSwaps([]);
+        if (vehicle) {
+            supabase.from('week_swaps').select('*')
+                .eq('vehicle_id', vehicle.id).eq('status', 'active')
+                .then(({ data }) => setOpenSwaps((data ?? []) as WeekSwap[]));
+        }
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [open, vehicle?.id]);
+
+    // Swaps still open on/after the handover date are settled when saving.
+    const swapsAtHandover = openSwaps.filter(s => s.salary_date >= handover || s.payback_date >= handover);
 
     if (!open || !vehicle) return null;
 
@@ -66,6 +78,18 @@ export function ReplaceDriverModal({ open, onClose, onSaved, vehicle, drivers, s
         setError(null);
 
         try {
+            // 0. Close open salary-week swaps first: weeks after the handover go back to
+            //    the normal pattern, and a salary week taken early but not yet paid back
+            //    is recorded as money the outgoing driver owes. Rebuilding the weeks
+            //    below is refused while a swap is open.
+            if (swapsAtHandover.length > 0) {
+                const { data: n, error: e } = await supabase.rpc('settle_week_swaps_for_handover', {
+                    p_vehicle_id: vehicle.id, p_handover: handover,
+                });
+                if (e) throw new Error(`Settling the open salary-week swap: ${e.message}`);
+                setSettledCount(Number(n ?? 0));
+            }
+
             // 1. Release the vehicle (one driver per vehicle is enforced in the database).
             if (current) {
                 const { error: e } = await supabase.from('drivers')
@@ -131,6 +155,12 @@ export function ReplaceDriverModal({ open, onClose, onSaved, vehicle, drivers, s
                             <Check size={16} style={{ color: '#22c55e' }} />
                             {doneDriver.name} now drives {vehicle.plate} from {handover}.
                         </p>
+                        {settledCount > 0 && (
+                            <p className="text-sm flex items-center gap-2" style={{ color: 'var(--ff-text-primary)' }}>
+                                <Check size={16} style={{ color: '#22c55e' }} />
+                                Open salary-week swap settled. Any amount still owed is under the driver's loans and advances.
+                            </p>
+                        )}
                         {schedule && restartCycle && (
                             <p className="text-sm flex items-center gap-2" style={{ color: 'var(--ff-text-primary)' }}>
                                 <Check size={16} style={{ color: '#22c55e' }} /> Cycle restarted: week 1 begins {handover}.
@@ -161,6 +191,29 @@ export function ReplaceDriverModal({ open, onClose, onSaved, vehicle, drivers, s
                                 </span>
                             </div>
                         )}
+
+                        {swapsAtHandover.map(s => {
+                            const early = s.salary_date < handover && s.payback_date >= handover;
+                            const notStarted = s.salary_date >= handover && s.payback_date >= handover;
+                            return (
+                                <div key={s.id} className="flex items-start gap-2 p-3 rounded-lg text-xs" style={{ background: '#a855f715', border: '1px solid #a855f740', color: '#a855f7' }}>
+                                    <AlertTriangle size={14} className="mt-0.5 shrink-0" />
+                                    <span>
+                                        Open salary-week swap: Week {s.salary_week_number} ({s.salary_date}) became the salary week in place of
+                                        Week {s.payback_week_number} ({s.payback_date}).{' '}
+                                        {notStarted && 'Neither week has started, so the swap will be cancelled.'}
+                                        {early && <>
+                                            {current?.name ?? 'The driver'} took the salary early and leaves before cashing Week {s.payback_week_number}.
+                                            ZMW {Number(s.payback_target_zmw).toLocaleString()} will be recorded as money they owe.
+                                        </>}
+                                        {!notStarted && !early && <>
+                                            The salary was moved to after the handover, so {current?.name ?? 'the driver'} won't reach it.
+                                            Settle their salary with them directly.
+                                        </>}
+                                    </span>
+                                </div>
+                            );
+                        })}
 
                         {current && (
                             <div className="rounded-xl p-3 space-y-2" style={{ border: '1px solid var(--ff-border)' }}>
